@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useDashboard } from "@/components/use-dashboard";
 import { zoneMeta, type State, type Zone } from "@/lib/mock";
 import { usePromotions } from "@/lib/promotions";
+import { serverBase } from "@/lib/server";
 
 const tierStyle = {
   normal: { color: "#79e5b3", label: "Normal", icon: "●" },
@@ -29,6 +30,46 @@ const fmt = (n: number) => new Intl.NumberFormat("en-US").format(n);
 const pct = (load: number) => `${Math.round(load * 100)}%`;
 // 15-minute forecast from the engine (sim/forecast.py: EWMA + trend); absent on old servers
 const ahead = (zone: { load_15m?: number }) => zone.load_15m == null ? null : `in 15 min: ${pct(zone.load_15m)}`;
+
+// Scenario buttons for the presenter, only on the laptop that runs the server. The server answers
+// GET /api/control only to requests that do not come through the tunnel (403 there, as for the
+// POST), so through the tunnel the buttons never show, and the actions would be refused anyway.
+function ScenarioControls() {
+  const [local, setLocal] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    fetch(`${serverBase().http}/api/control`).then((r) => (r.ok ? r.json() : null))
+      .then((body) => setLocal(Boolean(body?.local))).catch(() => setLocal(false));
+  }, []);
+  if (!local) return null;
+  const send = async (action: "reset" | "test_boost") => {
+    if (action === "reset" && !window.confirm("Reset: seara reia de la 18:00, iar ofertele si limitele telefoanelor pornesc de la zero. Continui?")) return;
+    setBusy(true);
+    try {
+      const r = await fetch(`${serverBase().http}/api/control`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }),
+      });
+      const body = await r.json();
+      if (!r.ok) setNote(`Refuzat de server (${r.status})`);
+      else if (action === "reset") setNote(`Seara reia de la ${body.clock}`);
+      else if (!body.ok) setNote(body.reason === "target_blocked" ? "Food Court e in warning: oferta de test nu pleaca (regula 1)" : `Oferta nu a plecat: ${body.reason}`);
+      else setNote(`Oferta ${body.boost_id} trimisa: ${body.waiting_phones} ${body.waiting_phones === 1 ? "telefon o primeste" : "telefoane o primesc"} acum`);
+    } catch {
+      setNote("Serverul nu raspunde");
+    }
+    setBusy(false);
+  };
+  const button = "rounded-full border px-3 py-2 text-xs font-medium disabled:opacity-50";
+  return <div aria-label="Scenario controls" className="flex flex-col items-end gap-1">
+    <div className="flex items-center gap-2">
+      <span className="text-[10px] uppercase tracking-wider text-slate-500" title="Visible only on the laptop that runs the server">Scenario · local</span>
+      <button type="button" disabled={busy} onClick={() => send("test_boost")} className={`${button} border-emerald-700 bg-emerald-950/40 text-emerald-200 hover:bg-emerald-900/50`}>Trimite oferta de test</button>
+      <button type="button" disabled={busy} onClick={() => send("reset")} className={`${button} border-slate-600 text-slate-200 hover:bg-slate-800`}>Reset</button>
+    </div>
+    {note && <div role="status" className="text-[11px] text-slate-400">{note}</div>}
+  </div>;
+}
 
 // Details of one zone, from the State only (engine numbers, nothing computed here but formatting).
 function ZoneDetails({ zone, state, onClose }: { zone: Zone; state: State; onClose: () => void }) {
@@ -99,7 +140,7 @@ export default function OpsPage() {
       <nav className="flex items-center gap-2 text-xs"><a className="rounded-full bg-slate-700/60 px-4 py-2 text-white" href="/ops">Operations</a><a className="rounded-full px-4 py-2 text-slate-400 hover:bg-slate-800" href="/sponsor">Sponsors</a><a className="rounded-full px-4 py-2 text-slate-400 hover:bg-slate-800" href="/p">Attendee</a></nav>
     </header>
     <section className="mx-auto mt-8 max-w-[1480px]">
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-4"><div><div className="eyebrow">SATURDAY · LIVE CROWD MAP</div><h1 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">Good evening, operations.</h1><p className="mt-2 text-sm text-slate-400">Seed {state.seed} · {state.clock} · simulation running at {state.speed}×</p></div><div className="flex items-center gap-2 rounded-full border border-slate-700 px-3 py-2 text-xs"><span className={`h-2 w-2 rounded-full ${connected ? "bg-emerald-400" : "bg-amber-400"}`} />{connected ? "Live · WebSocket" : "Mock state · awaiting WebSocket"}</div></div>
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-4"><div><div className="eyebrow">SATURDAY · LIVE CROWD MAP</div><h1 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">Good evening, operations.</h1><p className="mt-2 text-sm text-slate-400">Seed {state.seed} · {state.clock} · simulation running at {state.speed}×</p></div><div className="flex flex-col items-end gap-2"><ScenarioControls /><div className="flex items-center gap-2 rounded-full border border-slate-700 px-3 py-2 text-xs"><span className={`h-2 w-2 rounded-full ${connected ? "bg-emerald-400" : "bg-amber-400"}`} />{connected ? "Live · WebSocket" : "Mock state · awaiting WebSocket"}</div></div></div>
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(350px,.8fr)]">
         <section className="panel overflow-hidden p-4 md:p-6"><div className="flex items-center justify-between"><div><div className="eyebrow">ZONE LOAD · {state.zones.length} ZONES</div><p className="mt-1 text-xs text-slate-400">Tap a zone to see its details</p></div><span className="rounded-full border border-slate-700 px-3 py-1 text-[10px] text-slate-400">MAP VIEW</span></div>
           <div className="mt-4 overflow-x-auto"><svg viewBox="0 0 500 430" role="img" aria-label="Festival map: zone color = how full the zone is, label = risk level" className="min-w-[530px] w-full rounded-xl bg-[#0b0e14]">

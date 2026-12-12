@@ -43,7 +43,7 @@ Fereastra 2 (tunelul):
 cloudflared tunnel --url http://127.0.0.1:8000
 ```
 
-In consola lui cloudflared apare un URL `https://<cuvinte-la-intamplare>.trycloudflare.com`. Pe celalalt laptop deschide `https://...trycloudflare.com/ops/`, iar telefoanele intra pe `https://...trycloudflare.com/p/` (QR-ul). URL-ul se schimba la fiecare pornire a lui cloudflared. `/ops` prin tunel e doar de vizualizat: `/api/control` (reset, test_boost), `/api/sensor` si `/api/ack` raspund 403 la tot ce vine prin Cloudflare (dupa antetele `cf-ray` si `cf-connecting-ip`), deci reset-ul si camera merg doar de pe laptopul cu serverul. Atentie: oricine are URL-ul vede `/ops` (tier-uri si alerte incluse) cat timp merge tunelul.
+In consola lui cloudflared apare un URL `https://<cuvinte-la-intamplare>.trycloudflare.com`. Pe celalalt laptop deschide `https://...trycloudflare.com/ops/`, iar telefoanele intra pe `https://...trycloudflare.com/p/` (QR-ul). URL-ul se schimba la fiecare pornire a lui cloudflared. `/ops` prin tunel e doar de vizualizat: butoanele de scenariu nu apar, iar `/api/control` (reset, test_boost), `/api/sensor` si `/api/ack` raspund 403 la tot ce vine prin Cloudflare (dupa antetele `cf-ray` si `cf-connecting-ip`), deci reset-ul si camera merg doar de pe laptopul cu serverul. Atentie: oricine are URL-ul vede `/ops` (tier-uri si alerte incluse) cat timp merge tunelul.
 
 ### Mod demo: oferte automate (`MP_DEMO_AUTO`, pornit implicit)
 
@@ -90,6 +90,7 @@ npm run dev
 | `WS /ws/attendee/{id}` | ofertele unui telefon: `hello`, apoi `boost` si `boost_end` |
 | `POST /api/event` | `accept`, `decline`, `claim`, `checkin`, `leave` (contract #5), verificate de `FraudDetector` |
 | `POST /api/control` | `{"action": "reset"}` sau `{"action": "test_boost"}`. Doar de pe laptop |
+| `GET /api/control` | `{"local": true, "actions": ["reset", "test_boost"]}` de pe laptop, `{"local": false, "actions": []}` prin tunel: `/ops` arata butoanele de scenariu doar cand e `true` |
 | `POST /api/ack/{alert_id}` | ops confirma o alerta: `needs_ack` devine `false`. Doar de pe laptop |
 | `GET /p`, `/ops`, `/sponsor` | paginile din exportul static `web/out` (`index.html` + `/_next/static/...`); `/ops` si `/sponsor` doar citesc `/ws/dashboard` |
 
@@ -168,6 +169,8 @@ Ce verifica serverul:
 - **Ce vede /ops:** telefoanele se aduna in `State` la `targets` (oferte trimise), `accepted` (camp nou pe Boost, in contractul #4 din 12:55) si la `claimed`, `moved_total`, `sponsor_visits`, `reward_cost_lei` (claim-uri verificate; la costul recompenselor se adauga `reward.value_lei` al boost-ului). Un accept se vede deci pe `/ops` la urmatorul tick (≤ 0,5 s), cum cere criteriul 4.
 
 ## POST /api/control (doar de pe laptop)
+
+**Butoanele de pe `/ops`.** Pe laptopul cu serverul, in capul paginii `/ops` apar doua butoane: **Trimite oferta de test** (`test_boost`) si **Reset** (cere confirmare). Sub ele apare raspunsul serverului, de exemplu „Oferta b_test_02 trimisa: 1 telefon o primeste acum” sau „Seara reia de la 18:00”. Pagina intreaba intai `GET /api/control`. Prin tunel raspunsul e `local: false` si butoanele nu apar. Nu e un 403, ca in consola browser-ului juratilor sa nu apara erori. Actiunile insele raman 403 prin tunel, deci serverul decide, nu pagina. Testat in Edge headless pe :8001: pe laptop, oferta de test a ajuns pe un `/p` deschis, Reset cu confirmare a dus ceasul la 18:00, iar Reset anulat n-a schimbat nimic. Cu antetele Cloudflare, butoanele lipsesc, GET-ul raspunde `local: false`, POST-ul 403 si consola nu are erori.
 
 | Corp | Ce face | Raspuns |
 |---|---|---|

@@ -59,6 +59,7 @@ AI-ul ruleaza in produs, nu a fost folosit doar la scrierea codului. Mai jos e d
 **Limite cunoscute:**
 - **Camera schimba doar tier-ul zonei.** Balancer-ul ocoleste zona, dar densitatea afisata ramane cea simulata.
 - **Bucla de demo:** la 03:00, dupa ~9 minute reale, seara reia singura de la 18:00. Tier-urile camerei si alertele raman.
+- **Butoane de scenariu pe `/ops`** (Reset, Trimite oferta de test): apar doar pe laptopul cu serverul. Prin tunel nu apar, iar serverul refuza actiunile cu 403.
 - **Mod demo** (implicit): fiecare telefon primeste oferte de test automate (prima la ~15 s, apoi la ~60 s), cu aceleasi reguli. Ofertele demo si boost-ul de test au prioritate fata de ofertele balancer-ului, ca telefoanele juratilor sa primeasca sigur prima oferta. Balancer-ul muta in continuare multimea simulata, iar pe telefoane ajunge abia cand telefonul e deja la Food Court.
 
 ## Cum il pornesti

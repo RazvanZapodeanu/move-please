@@ -482,6 +482,17 @@ def test_ops_endpoints_refuse_requests_through_the_tunnel():
         assert control(client, "explode").status_code == 422
 
 
+def test_scenario_buttons_only_on_the_laptop():
+    """/ops shows Reset and the test offer only when GET /api/control says local: never through
+    the tunnel (local false there, and the actions themselves get 403)."""
+    with TestClient(create_app(source="mock")) as client:
+        assert client.get("/api/control").json() == {"local": True, "actions": ["reset", "test_boost"]}
+        for headers in ({"cf-ray": "8f1c2d3e4f5a6b7c-OTP"}, {"cf-connecting-ip": "203.0.113.7"}):
+            assert client.get("/api/control", headers=headers).json() == {"local": False, "actions": []}
+            assert control(client, "test_boost", **headers).status_code == 403
+        assert control(client, "test_boost").json()["ok"]
+
+
 def test_criterion_4_test_boost_reaches_the_phone_and_ops_sees_accept_and_claim():
     """Join from the QR, trigger, boost on the phone in <= 5 s, accept and claim show on /ops."""
     with TestClient(create_app()) as client:

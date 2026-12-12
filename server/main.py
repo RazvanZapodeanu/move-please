@@ -45,8 +45,12 @@ AgeBand = Literal["<16", "16-17", "18+"]
 TUNNEL_HEADERS = ("cf-connecting-ip", "cf-ray")
 
 
+def through_tunnel(request: Request):
+    return any(h in request.headers for h in TUNNEL_HEADERS)
+
+
 def ops_only(request: Request):
-    if any(h in request.headers for h in TUNNEL_HEADERS):
+    if through_tunnel(request):
         raise HTTPException(403, "ops only: not through the tunnel")
 
 
@@ -396,6 +400,15 @@ def create_app(source=None, balancer=None, loop=None, demo_auto=None):
         check_zone(reading.zone_id)
         # The new tier and alert reach /ws/dashboard with the next tick (<= 0.5 s).
         return {"tier": hub.on_reading(reading.model_dump())}
+
+    @app.get("/api/control")
+    async def control_buttons(request: Request):
+        """For /ops: show the scenario buttons (reset, test offer)? Only on the laptop that runs
+        the server. Through the tunnel the answer is no (local: false, not a 403, so the jurors'
+        browser console stays clean), and POST /api/control itself is 403 there."""
+        if through_tunnel(request):
+            return {"local": False, "actions": []}
+        return {"local": True, "actions": ["reset", "test_boost"]}
 
     @app.post("/api/control")
     async def control(cmd: Control, request: Request):
