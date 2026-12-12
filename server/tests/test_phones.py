@@ -105,6 +105,21 @@ def test_at_most_3_offers_30_minutes_apart():
     assert got == [("a_1", "b_1"), ("a_1", "b_3"), ("a_1", "b_4")]  # b_2 too soon, b_5 over 3
 
 
+def test_demo_loop_keeps_rule_3_unlike_reset():
+    """The server's demo loop starts the evening again (t back to 0), but the phones belong to the
+    same people on the same real evening: rule 3 keeps counting, as if time had gone on."""
+    ph = phones(ADULT)
+    assert offered(plan(ph, 0, [boost("b_1", expires_t=900)])) == [("a_1", "b_1")]
+    assert offered(plan(ph, 1800, [boost("b_2", expires_t=2700)])) == [("a_1", "b_2")]
+    ph.new_loop(2000)                                        # open b_2 ends on the phone
+    assert ("a_1", {"type": "boost_end", "boost_id": "b_2", "text": "Oferta s-a incheiat."}) in ph.pending
+    assert offered(plan(ph, 0, [boost("b_3", expires_t=900)])) == []          # 200 s after b_2: too soon
+    assert offered(plan(ph, 1800, [boost("b_4", expires_t=2700)])) == [("a_1", "b_4")]
+    assert offered(plan(ph, 3600, [boost("b_5", expires_t=4500)])) == []      # 3 this evening
+    ph.reset()                                               # the operator's reset: a new evening
+    assert offered(plan(ph, 0, [boost("b_6", expires_t=900)])) == [("a_1", "b_6")]
+
+
 def test_alcohol_only_for_adults_and_nothing_targeted_under_16():
     """Rule 4."""
     people = [("a_adult", "18+", True, None), ("a_teen", "16-17", True, None), ("a_kid", "<16", True, None)]

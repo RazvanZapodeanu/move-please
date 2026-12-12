@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { recordVerifiedVisit, usePromotions, type Promotion } from "@/lib/promotions";
+import { serverBase } from "@/lib/server";
 
 type AgeBand = "<16" | "16-17" | "18+";
 // What the server sends to a phone (server/README.md, "Telefonul"): reward, place and time only (rule 5).
@@ -32,16 +33,6 @@ function makeId() {
   return id;
 }
 function claimCode() { return Math.floor(100000 + Math.random() * 900000).toString(); }
-
-/** Where the server is. Served by the server itself (:8000, or the quick tunnel's https URL), the page
- * talks back to its own origin, so one static build works on the laptop and through any tunnel URL.
- * Only `next dev` on :3000 has no server behind it: there NEXT_PUBLIC_WS_URL is used. */
-function serverBase() {
-  const { protocol, host, origin, port } = window.location;
-  if (port !== "3000") return { http: origin, ws: `${protocol === "https:" ? "wss:" : "ws:"}//${host}` };
-  const ws = (process.env.NEXT_PUBLIC_WS_URL || "ws://127.0.0.1:8000").replace(/\/$/, "");
-  return { http: ws.replace(/^ws/, "http"), ws };
-}
 
 const fromOffer = (offer: Offer): Shown =>
   ({ id: offer.id, label: offer.reward.label, place: offer.to_zone_name, until: offer.expires_clock, source: "server" });

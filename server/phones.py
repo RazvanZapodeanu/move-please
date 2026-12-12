@@ -105,6 +105,22 @@ class Phones:
         self._new_evening()
         self.pending = pending
 
+    def new_loop(self, length):
+        """The demo loop started the evening again by itself (server.main, MP_LOOP). Unlike reset,
+        these are the same people on the same real evening, so rule 3 keeps counting: each phone
+        keeps its offers, moved `length` back in time, as if the evening had simply gone on.
+        Open offers end; the old boosts and their counters go with the old loop."""
+        for att in self.attendees.values():
+            for bid in att.offers:
+                if bid in self.active and bid not in att.claimed:
+                    self.pending.append((att.id, ended_message(bid)))
+            att.offers = {bid: when - length for bid, when in att.offers.items()}
+            att.accepted.clear()
+            att.claimed.clear()
+        pending = self.pending
+        self._new_evening()
+        self.pending = pending
+
     # -- boosts for phones ------------------------------------------------------------------
     def add_phone_boost(self, boost):
         """Register a Boost (contract #4) to be offered to phones while it is active."""

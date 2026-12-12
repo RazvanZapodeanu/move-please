@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { Boost } from "@/lib/mock";
+import { serverBase } from "@/lib/server";
 
 export const PROMOTIONS_KEY = "move-please-promotions-v1";
 export const PROMOTIONS_EVENT = "move-please-promotions-updated";
@@ -54,13 +55,8 @@ export function recordVerifiedVisit(id: string) {
 }
 
 export async function postPromotion(promotion: Promotion): Promise<"backend" | "mock"> {
-  const base = process.env.NEXT_PUBLIC_WS_URL;
-  if (!base) return "mock";
   try {
-    const endpoint = new URL(base);
-    endpoint.protocol = endpoint.protocol === "wss:" ? "https:" : "http:";
-    endpoint.pathname = "/api/boosts";
-    endpoint.search = "";
+    const endpoint = new URL("/api/boosts", serverBase().http);
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 2500);
     const response = await fetch(endpoint.toString(), {

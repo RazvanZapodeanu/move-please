@@ -73,6 +73,7 @@ class MockEvening:
         self.zones = zones
         self.rng = np.random.default_rng(seed)
         self.t = 0
+        self.loop_t = None  # the mock's curves go on forever: no demo loop
         self.peak_density = 0.0
         self.seconds_over_4 = 0
         self.zone_states = self._zone_states()

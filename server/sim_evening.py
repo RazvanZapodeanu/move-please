@@ -82,12 +82,30 @@ def load_run(scenario=SCENARIO, balancer=True):
     return run
 
 
+# Demo loop: how long the last picture stays on /ops before the evening starts again (10 s real at
+# speed 60). saturday.json stops moving at t = 5420 (last boost ends; zones still from t = 4530).
+LOOP_HOLD_S = 600
+
+
+def activity_end(run):
+    """t of the evening's last change: a zone's count changes, or a balancer boost ends."""
+    last, prev = 0, None
+    for step in run["steps"]:
+        counts = [z["count"] for z in step["zones"]]
+        if prev is not None and counts != prev:
+            last = step["t"]
+        prev = counts
+    return max([last] + [b["expires_t"] for b in run["boosts"]])
+
+
 class SimEvening:
     """Same interface as MockEvening: step(), state(tiers, alerts), new_boosts(), zones, t."""
 
     source = "sim"
 
     def __init__(self, zones, run, evening_no=1, baseline=None):
+        """loop_t: with the demo loop on (server.main, MP_LOOP), the evening starts again at this t:
+        LOOP_HOLD_S after its last change (a zone's count, or a boost's end), at most at its end."""
         sim_ids = [z["id"] for z in run["steps"][0]["zones"]]
         if sim_ids != [z["id"] for z in zones]:
             raise ValueError(f"sim zones {sim_ids} differ from the scenario's")
@@ -96,6 +114,7 @@ class SimEvening:
         self.baseline = baseline  # the run without the balancer, or None if it could not be loaded
         self.dt = run["dt_s"]
         self.end_t = run["steps"][-1]["t"]
+        self.loop_t = min(activity_end(run) + LOOP_HOLD_S, self.end_t)
         # A reset plays the same boosts again; new ids, so a phone never mixes an old offer with a
         # new one (as for the test boosts, b_test_NN).
         self.suffix = "" if evening_no == 1 else f"_r{evening_no}"

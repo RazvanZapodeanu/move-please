@@ -7,8 +7,9 @@ The State comes from Dev A's simulation (server/sim_evening.py); the mock (serve
 is the fallback. Environment switches, read when the app is created:
     MP_STATE=sim|mock     sim by default; if sim/ fails to load, the mock is used and logged
     MP_BALANCER=on|off    the sim's balancer (on by default); off = the evening "without us"
-Phones (join, offers, accept/claim, anti-fraud) live in server/phones.py. /p is the phone page,
-the static export in web/out (built by Dev B), so one quick tunnel to :8000 covers all phones.
+    MP_LOOP=on|off        on by default: the sim evening starts again by itself once nothing moves
+Phones (join, offers, accept/claim, anti-fraud) live in server/phones.py. /p (phones), /ops and
+/sponsor (view only) are the static export in web/out, so one quick tunnel to :8000 covers them all.
 """
 import asyncio
 import contextlib
@@ -120,11 +121,12 @@ class Hub:
     """Everything the server keeps in memory. Only the event loop touches it, so no locks
     (vision.tiers is not thread-safe; async handlers all run on the one event loop)."""
 
-    def __init__(self, source="sim", balancer=True):
+    def __init__(self, source="sim", balancer=True, loop=True):
         self.zones = load_zones()  # shared/scenarios/saturday.json, for the sim and the mock alike
         self.source, self.sim_run = evening_source(source, balancer)
         self.balancer = balancer and self.source == "sim"
         self.baseline = self.load_baseline()
+        self.loop = loop
         self.evening_no = 1
         self.evening = self.new_evening()
         # vision/README.md: a zone's readings must come from one source, in ts order, so
@@ -183,15 +185,27 @@ class Hub:
         return already
 
     def reset(self):
-        """POST /api/control reset: the same deterministic evening from t = 0 (seed 42).
-        Tiers and alerts go too: with t back at 0, the old engines would see time run backwards."""
+        """POST /api/control reset: the same deterministic evening from t = 0 (seed 42)."""
+        self._restart_evening()
+        self.phones.reset()
+        self.state = self.build_state()
+
+    def new_loop(self):
+        """Demo loop (MP_LOOP): the evening starts again by itself once it stops moving, so the
+        demo never freezes. Unlike reset, the phones keep their rule-3 history (phones.new_loop)."""
+        length = self.evening.t
+        self._restart_evening()
+        self.phones.new_loop(length)
+        log.info("demo loop: evening %d starts again from t = 0 (was at t = %d)", self.evening_no, length)
+
+    def _restart_evening(self):
         self.evening_no += 1
         self.evening = self.new_evening()  # the sim is not computed again: same run, from t = 0
+        # Tiers and alerts go too: with t back at 0, the old engines would see time run backwards.
+        # A camera that still sees a crowd above 4/m2 sets warning again on its next reading.
         self.engines.clear()
         self.tiers.clear()
         self.alerts.clear()
-        self.phones.reset()
-        self.state = self.build_state()
 
     def on_reading(self, reading):
         """POST /api/sensor, as in vision/README.md: TierEngine -> zone tier + Alert."""
@@ -207,7 +221,10 @@ class Hub:
         return tier
 
     async def tick(self):
-        self.evening.step()
+        if self.loop and self.evening.loop_t is not None and self.evening.t >= self.evening.loop_t:
+            self.new_loop()  # this tick sends t = 0
+        else:
+            self.evening.step()
         # The sim's balancer: its boosts go to the phones when they start (rules 1-5 in phones.py).
         for boost in self.evening.new_boosts():
             self.phones.add_phone_boost(boost)
@@ -243,30 +260,45 @@ class Hub:
             await self.tick()
 
 
-def mount_phone_page(app):
-    """/p = web/out/p/index.html; its scripts and CSS ask for /_next/static/..., so that goes too.
-    Only /p: /ops and /sponsor run on the laptop (:3000), never through the tunnel."""
+def mount_web_pages(app):
+    """The static export (web/out): /p for phones, /ops and /sponsor (view only: they just read
+    /ws/dashboard; control, sensor and ack refuse the tunnel), and /_next for their scripts and
+    CSS. The pages find the server from their own address, so one tunnel to :8000 covers them all."""
     # Browsers ask for /favicon.ico by themselves and the export has none: 204 ("no icon")
     # instead of a 404 that shows up as an error in the phone's console.
     app.add_api_route("/favicon.ico", lambda: Response(status_code=204), include_in_schema=False)
-    page, assets = WEB_OUT / "p", WEB_OUT / "_next"
-    if not (page / "index.html").is_file() or not assets.is_dir():
-        log.warning("web/out/p is missing: /p is not served (build it with `npm run build` in web/)")
-        return False
-    app.mount("/p", StaticFiles(directory=page, html=True), name="phone_page")
+    assets = WEB_OUT / "_next"
+    if not assets.is_dir():
+        log.warning("web/out is missing: no /p, /ops, /sponsor (build it with `npm run build` in web/)")
+        return []
+    served = []
+    for name in ("p", "ops", "sponsor"):
+        if (WEB_OUT / name / "index.html").is_file():
+            app.mount(f"/{name}", StaticFiles(directory=WEB_OUT / name, html=True), name=f"page_{name}")
+            served.append(name)
+        else:
+            log.warning("web/out/%s is missing: /%s is not served", name, name)
     app.mount("/_next", StaticFiles(directory=assets), name="next_assets")
-    return True
+    return served
 
 
-def create_app(source=None, balancer=None):
+def env_on(name):
+    return os.environ.get(name, "on").lower() not in ("off", "0", "false", "no")
+
+
+def create_app(source=None, balancer=None, loop=None):
     """One app = one Hub. Tests build a fresh app each; uvicorn uses `app` below.
-    source: "sim" or "mock" (default: MP_STATE, else sim); balancer: default MP_BALANCER, else on."""
+    source: "sim" or "mock" (default: MP_STATE, else sim); balancer: default MP_BALANCER, else on;
+    loop: default MP_LOOP, else on."""
     source = source or os.environ.get("MP_STATE", "sim")
-    if balancer is None:
-        balancer = os.environ.get("MP_BALANCER", "on").lower() not in ("off", "0", "false", "no")
-    hub = Hub(source, balancer)
-    log.info("State from %s%s", hub.source, f" (balancer {'on' if hub.balancer else 'off'})"
-             if hub.source == "sim" else "")
+    balancer = env_on("MP_BALANCER") if balancer is None else balancer
+    loop = env_on("MP_LOOP") if loop is None else loop
+    hub = Hub(source, balancer, loop)
+    if hub.source == "sim":
+        looping = f", loop at t = {hub.evening.loop_t}" if hub.loop else ", no loop"
+        log.info("State from sim (balancer %s%s)", "on" if hub.balancer else "off", looping)
+    else:
+        log.info("State from mock")
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
@@ -373,7 +405,7 @@ def create_app(source=None, balancer=None):
         finally:
             hub.dashboards.discard(ws)
 
-    mount_phone_page(app)  # after the routes: /api and /ws are matched first
+    mount_web_pages(app)  # after the routes: /api and /ws are matched first
     return app
 
 

@@ -16,10 +16,35 @@ Comutatoare (variabile de mediu, citite la pornire; in PowerShell: `$env:MP_STAT
 |---|---|---|
 | `MP_STATE` | `sim` (implicit), `mock` | de unde vine `State`: simularea din `sim/` sau mock-ul din `server/mock_state.py` |
 | `MP_BALANCER` | `on` (implicit), `off` | balancer-ul simularii; `off` = seara „fara noi”, pentru comparatie |
+| `MP_LOOP` | `on` (implicit), `off` | seara simulata reia singura de la 18:00 cand nu se mai misca nimic (vezi „Bucla de demo”); `off` = se opreste la ultimul pas |
 
 Prima pornire cu simularea dureaza ~20 s (calculul serii, o singura data); urmatoarele, sub o secunda (cache in `server/.cache/`). In consola apare `State from sim (balancer on)` sau, la fallback, `State from mock`.
 
-## Pornire pe laptop: server + /ops live
+## Prin tunel: /ops pe alt laptop, /p pe telefoane
+
+Un singur quick tunnel spre `:8000` acopera `/ops`, `/sponsor` si `/p`: serverul le serveste din exportul static (`web/out`), iar paginile isi iau adresa serverului din bara de adrese (`wss://` cand pagina e pe `https://`). Nu e nevoie de `npm run dev`.
+
+O singura data, instalarea (apoi deschide o fereastra PowerShell noua, ca sa vada comanda):
+
+```
+winget install --id Cloudflare.cloudflared
+```
+
+Fereastra 1, in radacina repo-ului (serverul):
+
+```
+..\.venv\Scripts\python.exe -m uvicorn server.main:app --host 127.0.0.1 --port 8000
+```
+
+Fereastra 2 (tunelul):
+
+```
+cloudflared tunnel --url http://127.0.0.1:8000
+```
+
+In consola lui cloudflared apare un URL `https://<cuvinte-la-intamplare>.trycloudflare.com`. Pe celalalt laptop deschide `https://...trycloudflare.com/ops/`, iar telefoanele intra pe `https://...trycloudflare.com/p/` (QR-ul). URL-ul se schimba la fiecare pornire a lui cloudflared. `/ops` prin tunel e doar de vizualizat: `/api/control` (reset, test_boost), `/api/sensor` si `/api/ack` raspund 403 la tot ce vine prin Cloudflare (dupa antetele `cf-ray` si `cf-connecting-ip`), deci reset-ul si camera merg doar de pe laptopul cu serverul. Atentie: oricine are URL-ul vede `/ops` (tier-uri si alerte incluse) cat timp merge tunelul.
+
+## Pornire pe laptop: server + /ops live (dezvoltare, cu `npm run dev`)
 
 Doua ferestre PowerShell. Prima, in radacina repo-ului (`move-please`):
 
@@ -53,7 +78,7 @@ npm run dev
 | `POST /api/event` | `accept`, `decline`, `claim`, `checkin`, `leave` (contract #5), verificate de `FraudDetector` |
 | `POST /api/control` | `{"action": "reset"}` sau `{"action": "test_boost"}`. Doar de pe laptop |
 | `POST /api/ack/{alert_id}` | ops confirma o alerta: `needs_ack` devine `false`. Doar de pe laptop |
-| `GET /p` | pagina telefonului: exportul static din `web/out` (`/p/index.html` + `/_next/static/...`). `/ops` si `/sponsor` **nu** sunt servite aici (raman pe laptop, `:3000`) |
+| `GET /p`, `/ops`, `/sponsor` | paginile din exportul static `web/out` (`index.html` + `/_next/static/...`); `/ops` si `/sponsor` doar citesc `/ws/dashboard` |
 
 **Pentru Dev B:** `ws://127.0.0.1:8000/ws/dashboard` (de ce nu `localhost`: mai jos), fiecare mesaj e un `State` intreg (JSON text), nu o diferenta. Serverul nu asteapta nimic de la pagina. Daca pagina e prea lenta (> 0,4 s la un mesaj) sau conexiunea pica, serverul o uita: pagina trebuie sa se reconecteze singura. CORS e deschis pentru `http://localhost:3000` si `http://127.0.0.1:3000`, ca `/ops` sa poata face `fetch` pe `/api/state`.
 
@@ -67,6 +92,7 @@ npm run dev
 - **`peak_density` / `peak_density_without`:** cea mai mare densitate medie de zona (oameni / `area_m2`) vazuta pana la `t`, in oricare zona, in seara aratata si in aceeasi seara fara balancer, la acelasi `t`. Serverul o calculeaza o data, langa cealalta (cache, sub 1 s), iar cu `MP_BALANCER=off` cele doua sunt egale. La final ies 2,24 cu balancer si 2,71 fara, adica exact ce printeaza `python -m sim.run`.
 - **`reward_cost_lei`** = suma, pe boost-uri, de claim-uri × `reward.value_lei`: pentru partea simulata, boost-urile balancer-ului pornite pana la `t` (5 lei fiecare); pentru telefoane, claim-urile verificate, la valoarea recompensei boost-ului (15 lei la boost-ul de test). Metrica simularii numara 1 leu pe persoana mutata, oricat ar valora recompensa, asa ca serverul o inlocuieste. `sponsor_visits` ramane `moved_total` din simulare plus claim-urile telefoanelor; pe `/ops` apare ca „Vizite (simulate)”.
 - **Seara se misca doar la inceput:** in `saturday.json` singurul eveniment e valul spre `stage_main` intre `t` = 600 si 1800. Zonele se schimba intre `t` = 610 si 4530 (primele ~76 s reale dupa reset). Dupa aceea, balancer-ul a umplut fiecare zona rece exact pana la pragul de 50% (1,00/m²) si nu mai are unde trimite, iar `stage_main` ramane la 96%. Fara balancer, totul se opreste la `t` = 1800. Pentru o seara care se misca tot timpul, scenariul are nevoie de mai multe evenimente (Dev A).
+- **Bucla de demo (`MP_LOOP`, pornita implicit):** pana o repara Dev A, seara reia singura de la `t` = 0 (18:00), ca `/ops` sa nu ramana inghetat. Momentul reluarii e ultima schimbare din seara (o zona isi schimba numarul sau se termina un boost) plus 600 s simulate (10 s reale) pentru imaginea finala, dar nu mai tarziu de sfarsitul serii. Pe `saturday.json` asta inseamna `t` = 5420 + 600 = 6020, adica o bucla la ~100 s reale (in consola: `State from sim (balancer on, loop at t = 6020)`). Cand scenariul se va misca pana la capat, bucla va veni singura la sfarsitul serii. O reluare e ca un reset (oferte deschise inchise, tier-uri si alerte de la zero; o camera care inca vede peste 4/m² pune warning la urmatoarea citire), cu o diferenta: telefoanele isi pastreaza istoricul din regula 3, pentru ca sunt aceiasi oameni in aceeasi seara reala (maxim 3 oferte la 30 de minute simulate distanta, peste toate buclele). Reset-ul manual sterge si istoricul.
 - **Limita cunoscuta:** seara e calculata inainte sa fie redata, deci un tier de la camera nu schimba unde merge multimea simulata. Regula 1 ramane valabila pentru tot ce trimite serverul: boost-urile spre o zona in warning dispar din `State` si de pe telefoane. Ca senzorii sa influenteze balancer-ul, `sim/` ar trebui sa expuna un pas (`step(tiers)`); de discutat cu Dev A.
 - **Masurat pe uvicorn real:** dupa reset, primul boost al balancer-ului (`stage_main` → `stage_east`) a ajuns pe un telefon simulat (opt-in, fara zona) la **14,4 s** reale (`t` = 870); accept si claim fara flag-uri; `/ops` a vazut tintele 5115 + 1. Cu replay-ul camerei pe `stage_east`, boost-urile spre `stage_east` au disparut, iar cele spre `food_court_a`, `chill_garden`, `sponsor_lounge` au ramas.
 
@@ -152,7 +178,7 @@ Fara corp. Raspunde `{"ok": true, "alert_id": "al_0001", "already": false}`; un 
 
 ## /p: pagina telefonului din `web/out`
 
-Serverul monteaza `web/out/p` la `/p` si `web/out/_next` la `/_next` (scripturile si CSS-ul paginii), daca exista; altfel scrie un avertisment si porneste fara `/p`. Un singur quick tunnel spre `:8000` acopera deci pagina, `/api/join`, `/api/event` si `/ws/attendee`. `/ops` si `/sponsor` din acelasi export **nu** sunt montate: raman pe laptop, pe `:3000`.
+Serverul monteaza `web/out/p`, `web/out/ops` si `web/out/sponsor` la `/p`, `/ops`, `/sponsor`, iar `web/out/_next` la `/_next` (scripturile si CSS-ul), daca exista; altfel scrie un avertisment si porneste fara ele. Un singur quick tunnel spre `:8000` acopera deci toate paginile, `/api/join`, `/api/event`, `/ws/attendee` si `/ws/dashboard`.
 
 **Cum vorbeste `/p` cu serverul** (`web/src/app/p/page.tsx`, refacuta pe 12 dec, 17:50):
 1. **Adresa serverului** e originea paginii (`location`): `http(s)://host` pentru `POST`, `ws(s)://host` pentru socket. Acelasi export merge deci pe `127.0.0.1:8000` si prin orice URL de quick tunnel (`https` → `wss`). Doar sub `next dev` (portul 3000), unde in spate nu e serverul, foloseste `NEXT_PUBLIC_WS_URL` (implicit `ws://127.0.0.1:8000`). Exportul se construieste **fara** variabila: `npm run build` intr-o fereastra in care nu ai setat-o.

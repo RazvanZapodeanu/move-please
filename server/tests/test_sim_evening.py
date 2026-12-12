@@ -4,6 +4,7 @@ as fallback, zone ids from saturday.json, /p from web/out.
 The real evening is computed once (about 20 s) and then cached in server/.cache/, so only the
 first run of these tests on a machine is slow; the unit tests use a tiny hand-made run.
 """
+import asyncio
 import re
 import time
 
@@ -13,7 +14,7 @@ from fastapi.testclient import TestClient
 import server.main
 from server.evening import STEP_T, WALK_PATHS, clock, load_scenario, load_zones
 from server.main import WEB_OUT, create_app
-from server.sim_evening import SimEvening, cache_key, load_run
+from server.sim_evening import LOOP_HOLD_S, SimEvening, activity_end, cache_key, load_run
 from vision.fraud import FraudDetector
 
 ZONES = load_zones()
@@ -236,18 +237,72 @@ def test_unknown_zone_reading_is_refused():
 # ------------------------------------------------------------------ /p from web/out
 
 @pytest.mark.skipif(not (WEB_OUT / "p" / "index.html").is_file(), reason="web/out not built")
-def test_phone_page_is_served_from_the_static_export():
+@pytest.mark.parametrize("name", ["p", "ops", "sponsor"])
+def test_web_pages_are_served_from_the_static_export(name):
     with TestClient(create_app(source="mock")) as client:
-        page = client.get("/p/")
+        page = client.get(f"/{name}/")
         assert page.status_code == 200 and "text/html" in page.headers["content-type"]
         assert "MOVE, PLEASE!" in page.text
-        assert client.get("/p", follow_redirects=True).status_code == 200
+        assert client.get(f"/{name}", follow_redirects=True).status_code == 200
         for asset in re.findall(r'(?:href|src)="(/_next/static/[^"]+)"', page.text):
             assert client.get(asset).status_code == 200, asset
-        # /ops and /sponsor stay on the laptop (:3000): not through the tunnel
-        assert client.get("/ops/").status_code == 404
-        assert client.get("/sponsor/").status_code == 404
         assert client.get("/favicon.ico").status_code == 204   # no icon, and no 404 in the console
+
+
+TUNNEL = {"cf-ray": "8f00000000000000-OTP", "cf-connecting-ip": "198.51.100.7"}
+
+
+@pytest.mark.skipif(not (WEB_OUT / "ops" / "index.html").is_file(), reason="web/out not built")
+def test_through_the_tunnel_ops_is_view_only():
+    with TestClient(create_app(source="mock")) as client:
+        assert client.get("/ops/", headers=TUNNEL).status_code == 200
+        with client.websocket_connect("/ws/dashboard", headers=TUNNEL) as ws:
+            assert "zones" in ws.receive_json()
+        assert client.post("/api/control", json={"action": "reset"}, headers=TUNNEL).status_code == 403
+        assert client.post("/api/ack/al_0001", headers=TUNNEL).status_code == 403
+        reading = {"zone_id": "stage_east", "ts": 0, "source": "cv", "count": 900, "density": 4.5,
+                   "speed_var": 0.001, "pressure": 0.0045, "confidence": 0.8}
+        assert client.post("/api/sensor", json=reading, headers=TUNNEL).status_code == 403
+
+
+# ------------------------------------------------------------------ demo loop
+
+def test_loop_point_is_after_the_last_change():
+    assert activity_end(fake_run()) == 90                                   # counts change each step
+    assert activity_end(fake_run([sim_boost("b_3_1", 30)])) == 930          # ... the boost ends later
+    ev = SimEvening(ZONES, fake_run(steps=200))
+    assert ev.loop_t == min(1990 + LOOP_HOLD_S, ev.end_t)
+
+
+def test_real_evening_loops_after_the_last_boost_ends(run):
+    assert activity_end(run) == 5420               # zones still from t = 4530, last boost ends 5420
+    assert SimEvening(ZONES, run).loop_t == 5420 + LOOP_HOLD_S
+
+
+def test_hub_starts_the_evening_again_and_phones_keep_rule_3():
+    hub = server.main.Hub(source="sim", balancer=True, loop=True)
+    hub.phones.join({"attendee_id": "a_1", "age_band": "18+", "opt_in": True, "zone_id": None}, 0)
+    hub.phones.attendees["a_1"].offers["b_85_1"] = 870
+    hub.evening.t = hub.evening.loop_t
+    asyncio.run(hub.tick())
+    assert hub.evening.t == 0 and hub.state["t"] == 0 and hub.evening_no == 2
+    assert hub.phones.attendees["a_1"].offers["b_85_1"] == 870 - hub.evening.loop_t
+    asyncio.run(hub.tick())
+    assert hub.evening.t == STEP_T
+
+
+def test_no_loop_when_switched_off():
+    hub = server.main.Hub(source="sim", balancer=True, loop=False)
+    hub.evening.t = hub.evening.end_t
+    asyncio.run(hub.tick())
+    assert hub.evening.t == hub.evening.end_t and hub.evening_no == 1
+
+
+def test_mp_loop_off(monkeypatch):
+    monkeypatch.setenv("MP_LOOP", "off")
+    assert server.main.env_on("MP_LOOP") is False
+    monkeypatch.setenv("MP_LOOP", "on")
+    assert server.main.env_on("MP_LOOP") is True
 
 
 # ------------------------------------------------------------------ reward spend
