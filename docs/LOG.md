@@ -48,3 +48,8 @@ Next: Dev D: la integrare, daca apare "[sensor] server refused the reading: 422"
 Done: vision/README.md, sectiunea "Pentru predare (criteriul 9)": librarii cu versiuni si licente (din metadatele pachetelor), modele pre-antrenate (DM-Count/CSRNet prin lwcc, ShanghaiTech A/B), clipuri Pexels, unelte AI
 Decided: nu atingem AI_USAGE.md (nu e in vision/); sectiunea e gata de copiat de cine il tine
 Next: Dev C: completeaza in sectiune sursa lui crowd.jpg si ce ai scris/decis tu. Cine tine AI_USAGE.md: copiati sectiunea de acolo
+
+## Sambata 11:53 (Dev C, preia server/ de la Dev D)
+Done: server/ pe branch-ul dev-d: FastAPI cu GET /api/state si WS /ws/dashboard (State intreg la conectare, apoi la 0,5 s); State mock determinist in server/mock_state.py (seed 42, viteza 60, 10 zone fictive, un boost mock la 30 min care respecta regulile 1 si 2); server/README.md; 11 teste in server/tests trec; verificat si cu uvicorn real + client websockets (cadenta 0,5 s, log fara erori)
+Decided: tier-ul si alertele nu vin din mock, doar din POST /api/sensor (vision.tiers); id-urile zonelor mock sunt cele din vision/ (stage_main, bar_main_1, exit_e1); 2 Hz pe program fix, nu sleep dupa trimitere; un ecran mai lent de 0,4 s e scos din broadcast; in .venv am instalat websockets (uvicorn nu accepta WebSocket fara el) si httpx2 (TestClient)
+Next: Dev B: conectati /ops la ws://localhost:8000/ws/dashboard (detalii in server/README.md). Dev C: POST /api/sensor -> TierEngine, ca in vision/README.md

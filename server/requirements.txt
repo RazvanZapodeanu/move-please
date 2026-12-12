@@ -1,0 +1,8 @@
+# server/ (Python 3.12). Imports vision.tiers too, so install vision/requirements.txt as well (numpy).
+fastapi==0.167.0
+uvicorn==0.56.0
+websockets==17.4   # uvicorn refuses WebSocket upgrades without a WebSocket library
+pydantic==2.14.4
+# tests only
+pytest==9.2.0
+httpx2==2.18.1     # FastAPI TestClient (starlette deprecates plain httpx)
