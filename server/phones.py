@@ -15,6 +15,7 @@ tells phones when a boost they hold has ended. Hard rules enforced here (CLAUDE.
   4. no alcohol for "<16" and "16-17"; "<16" get no targeted offer at all (no personalization)
   5. the phone sees one neutral template (reward, place, time), never the ops reason or loads
 """
+import heapq
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -27,10 +28,10 @@ MIN_GAP_S = 30 * 60     # rule 3: simulated seconds between two offers
 MAX_SHARE = 0.2         # rule 2: share of a zone's people a boost may target
 MINORS = {"<16", "16-17"}
 
-# Test boost (POST /api/control): the main stage (hot in the sim and in the mock) -> the food
-# court (cold in both), 15 simulated minutes. Its target is not the camera's zone (stage_east),
-# so a camera alert does not block the demo button.
-TEST_FROM, TEST_TO = "stage_main", "food_court_a"
+# Test boost (POST /api/control): to the food court (cold in the sim and in the mock), 15
+# simulated minutes, for every open phone that is not there already (from_zones = all the other
+# zones). Its target is not the camera's zone (stage_east), so a camera alert does not block it.
+TEST_TO = "food_court_a"
 TEST_LEN_S = 900
 TEST_MAX_CLAIMS = 100
 TEST_REWARD = {"label": "2 la 1 la limonada", "value_lei": 15, "sponsor_id": "sp_drinks", "alcohol": False}
@@ -39,6 +40,30 @@ TEST_REWARD = {"label": "2 la 1 la limonada", "value_lei": 15, "sponsor_id": "sp
 def blocked(tiers, zone_id):
     """Rule 1: no one is routed to a zone in warning or critical."""
     return TIER_LEVEL[tiers.get(zone_id, "normal")] >= TIER_LEVEL["warning"]
+
+
+def routes(zones):
+    """(from, to) -> the zones a walk passes, after `from`, up to `to` included, along the
+    shortest walk on the zones' neighbors (Dijkstra). Rule 1 needs the zones walked through."""
+    graph = {z["id"]: [(n["to"], n["walk_s"]) for n in z.get("neighbors") or []] for z in zones}
+    out = {}
+    for start in graph:
+        best, prev, todo = {start: 0}, {}, [(0, start)]
+        while todo:
+            d, zid = heapq.heappop(todo)
+            if d > best[zid]:
+                continue
+            for nxt, walk in graph[zid]:
+                if d + walk < best.get(nxt, float("inf")):
+                    best[nxt], prev[nxt] = d + walk, zid
+                    heapq.heappush(todo, (d + walk, nxt))
+        for end in best:
+            path, zid = [], end
+            while zid != start:
+                path.append(zid)
+                zid = prev[zid]
+            out[(start, end)] = path[::-1]
+    return out
 
 
 @dataclass
@@ -75,6 +100,7 @@ class Phones:
     def __init__(self, zones):
         self.zones = zones
         self.zone_names = {z["id"]: z["name"] for z in zones}
+        self.routes = routes(zones)
         self.attendees = {}      # attendee_id -> Attendee, in join order (offers go in that order)
         self.sockets = {}        # attendee_id -> WebSocket, only while the page is open
         self._test_seq = 0       # never reset, so a test boost id is unique for the whole run
@@ -101,6 +127,9 @@ class Phones:
             att.offers.clear()
             att.accepted.clear()
             att.claimed.clear()
+            # Where the phone was (a claim puts it in the boost's zone) belongs to the old evening:
+            # unknown again, until a checkin or a join from a QR with ?zone= says where it is.
+            att.zone_id = None
         pending = self.pending
         self._new_evening()
         self.pending = pending
@@ -132,7 +161,8 @@ class Phones:
             return None, "target_blocked"  # rule 1
         self._test_seq += 1
         boost = {"id": f"b_test_{self._test_seq:02d}", "type": "flash",
-                 "from_zones": [TEST_FROM], "to_zone": TEST_TO, "reward": dict(TEST_REWARD),
+                 "from_zones": [z["id"] for z in self.zones if z["id"] != TEST_TO],
+                 "to_zone": TEST_TO, "reward": dict(TEST_REWARD),
                  "starts_t": t, "expires_t": t + TEST_LEN_S, "targets": 0,
                  "max_claims": TEST_MAX_CLAIMS, "accepted": 0, "claimed": 0, "status": "active",
                  "reason": "boost de test, pornit din /ops"}
@@ -144,10 +174,10 @@ class Phones:
         return [dict(b) for b in self.phone_boosts.values()
                 if b["starts_t"] <= t < b["expires_t"] and not blocked(tiers, b["to_zone"])]
 
-    def waiting_phones(self, boost, t):
+    def waiting_phones(self, boost, t, tiers=None):
         """How many open phones would get this boost now (rules 2 and 3 may still hold some back)."""
         return sum(1 for att in self.attendees.values()
-                   if att.id in self.sockets and self.eligible(att, boost, t))
+                   if att.id in self.sockets and self.eligible(att, boost, t, tiers))
 
     # -- POST /api/join ---------------------------------------------------------------------
     def join(self, req, t):
@@ -172,7 +202,7 @@ class Phones:
                   for bid in att.offers if bid in self.active and bid not in att.claimed]
         return {"type": "hello", "attendee_id": att.id, "t": t, "clock": clock(t), "offers": offers}
 
-    def eligible(self, att, boost, t):
+    def eligible(self, att, boost, t, tiers=None):
         if not att.opt_in or att.age_band == "<16":                 # rules 3 and 4
             return False
         if boost["reward"].get("alcohol") and att.age_band in MINORS:  # rule 4
@@ -183,7 +213,14 @@ class Phones:
         if len(times) >= MAX_OFFERS or (times and t - times[-1] < MIN_GAP_S):  # rule 3
             return False
         # A phone without a zone (QR on the projector) counts as being in the source zone.
-        return att.zone_id is None or att.zone_id in boost["from_zones"]
+        if att.zone_id is None:
+            return True
+        if att.zone_id not in boost["from_zones"]:
+            return False
+        # Rule 1, "through": the walk to the target must not cross a zone in warning. (The target
+        # itself: a boost whose target is in warning is not in the State at all.)
+        path = self.routes.get((att.zone_id, boost["to_zone"]))
+        return path is not None and not any(blocked(tiers or {}, z) for z in path[:-1])
 
     def plan(self, state):
         """Messages for this tick: [(attendee_id, message)]. Records the offers it makes."""
@@ -201,13 +238,14 @@ class Phones:
         self.active = set(current)
 
         people = {z["id"]: z["count"] for z in state["zones"]}
+        tiers = {z["id"]: z.get("tier", "normal") for z in state["zones"]}
         for b in current.values():
             room = int(MAX_SHARE * sum(people.get(z, 0) for z in b["from_zones"]))
             room -= b["targets"] + self.offered[b["id"]]                       # rule 2
             for att in self.attendees.values():
                 if room <= 0:
                     break
-                if att.id in self.sockets and self.eligible(att, b, state["t"]):
+                if att.id in self.sockets and self.eligible(att, b, state["t"], tiers):
                     att.offers[b["id"]] = state["t"]
                     self.offered[b["id"]] += 1
                     room -= 1

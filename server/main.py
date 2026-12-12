@@ -345,7 +345,8 @@ def create_app(source=None, balancer=None, loop=None):
             return {"ok": False, "reason": reason}
         # Offers go out with the next tick (<= 0.5 s). Phones that had an offer in the last
         # 30 simulated minutes (30 real seconds at speed 60) or 3 already wait (rule 3).
-        return {"ok": True, "boost_id": boost["id"], "waiting_phones": hub.phones.waiting_phones(boost, t)}
+        waiting = hub.phones.waiting_phones(boost, t, hub.tiers_now())
+        return {"ok": True, "boost_id": boost["id"], "waiting_phones": waiting}
 
     @app.post("/api/ack/{alert_id}")
     async def ack(alert_id: str, request: Request):

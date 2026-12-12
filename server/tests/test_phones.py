@@ -162,12 +162,56 @@ def test_test_boost_is_refused_towards_a_zone_in_warning():
 
 
 def test_test_boost_is_in_the_state_only_while_active_and_unblocked():
-    ph = phones(("a_1", "18+", True, "stage_main"))  # the test boost leaves from stage_main
+    ph = phones(("a_1", "18+", True, "stage_main"))
     b, _ = ph.create_test_boost(100, {})
     assert [x["id"] for x in ph.state_boosts(100, {})] == [b["id"]]
     assert ph.state_boosts(100, {"food_court_a": "critical"}) == []  # rule 1
     assert ph.state_boosts(1000, {}) == []                         # expired
     assert ph.waiting_phones(b, 100) == 1
+
+
+def test_test_boost_reaches_every_open_phone_not_already_at_the_target():
+    ph = phones(("a_main", "18+", True, "stage_main"), ("a_east", "18+", True, "stage_east"),
+                ("a_garden", "16-17", True, "chill_garden"), ("a_qr", "18+", True, None),
+                ("a_there", "18+", True, "food_court_a"), ("a_no", "18+", False, "stage_main"),
+                ("a_kid", "<16", True, "stage_main"))
+    b, _ = ph.create_test_boost(0, {})
+    assert "food_court_a" not in b["from_zones"]
+    assert ph.waiting_phones(b, 0) == 4
+    got = offered(ph.plan(state(0, [b])))
+    assert sorted(aid for aid, _ in got) == ["a_east", "a_garden", "a_main", "a_qr"]  # rules 3 and 4 hold
+
+
+def test_test_boost_keeps_rule_3_30_minutes_and_3_offers():
+    ph = phones(("a_1", "18+", True, "stage_east"))
+    assert offered(plan(ph, 0, [boost("b_sim", expires_t=900)])) == []  # bar_east boost: not from stage_east
+    got = []
+    for t in (0, 600, 1800, 3600, 5400):
+        b, _ = ph.create_test_boost(t, {})
+        got += offered(ph.plan(state(t, [b])))
+    assert [bid for _, bid in got] == ["b_test_01", "b_test_03", "b_test_04"]  # 600: too soon; 5400: 4th
+
+
+def test_test_boost_never_walks_anyone_through_a_zone_in_warning():
+    """Rule 1, "through": stage_east -> food_court_a walks through bar_east (150 + 180 s)."""
+    ph = phones(("a_east", "18+", True, "stage_east"), ("a_main", "18+", True, "stage_main"))
+    assert ph.routes[("stage_east", "food_court_a")] == ["bar_east", "food_court_a"]
+    b, _ = ph.create_test_boost(0, {})
+    st = state(0, [b])
+    for z in st["zones"]:
+        z["tier"] = "warning" if z["id"] == "bar_east" else "normal"
+    assert ph.waiting_phones(b, 0, {"bar_east": "warning"}) == 1
+    assert offered(ph.plan(st)) == [("a_main", b["id"])]                 # stage_main is next door
+
+
+def test_reset_forgets_where_phones_were():
+    ph = phones(("a_1", "18+", True, "food_court_a"))
+    b, _ = ph.create_test_boost(0, {})
+    assert offered(ph.plan(state(0, [b]))) == []                         # already at the target
+    ph.reset()
+    assert ph.attendees["a_1"].zone_id is None
+    b, _ = ph.create_test_boost(0, {})
+    assert offered(ph.plan(state(0, [b]))) == [("a_1", b["id"])]
 
 
 def test_reset_ends_open_offers_and_clears_the_limits():
