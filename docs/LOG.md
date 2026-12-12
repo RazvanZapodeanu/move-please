@@ -19,3 +19,9 @@ Next: Dev D: cum apelati TierEngine e in vision/README.md. Dev C: anti-frauda (v
 Done: vision/fraud.py (FraudDetector: impossible_travel, too_fast, burst, duplicate, farming; timpi de mers cu Dijkstra pe graful de zone) + vision/tests/test_fraud.py; 55 de teste trec
 Decided: anti-frauda pe reguli (motiv lizibil pentru ops si sponsor, merge fara date de antrenare); Isolation Forest ramane optional, dupa CV; codul rotit e camp optional "code" pe claim (contractul nu se schimba)
 Next: Dev D: interfata FraudDetector e in vision/README.md. Dev C: SensorReading out + fake_sensor pentru integrarea de la 14:00
+
+## Sambata 11:05 (Dev C)
+Done: vision/sensor_out.py (make_reading, validate_reading, SensorSink: POST la /api/sensor, altfel stdout + vision/out/readings.jsonl; SimClock: ts din /api/state) + vision/fake_sensor.py (citiri false cu spike); 73 de teste trec
+Decided: fake_sensor trimite source "cv" (tine locul CV-ului); un server mort e reincercat la 10 s, nu la fiecare citire
+Didn't work: pe Windows o conexiune refuzata la localhost nu pica instant; fara backoff, fiecare citire pierdea timp pe GET /api/state
+Next: Dev D: pentru integrarea de la 14:00 rulati "..\.venv\Scripts\python.exe -m vision.fake_sensor --spike stage_main@60" (detalii in vision/README.md). Dev C: CV pe clipuri

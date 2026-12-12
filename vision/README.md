@@ -67,6 +67,21 @@ async def event(e: dict):
 
 Flag-uri posibile: `impossible_travel`, `too_fast`, `burst`, `duplicate`, `farming`. Un cod rotit (camp optional `code` pe claim) e verificat la `duplicate`; contractul nu il cere, deci daca lipseste se verifica doar perechea (participant, boost).
 
+## Citiri false pentru integrare (pana merge CV-ul)
+
+```
+..\.venv\Scripts\python.exe -m vision.fake_sensor --zones stage_main,bar_main_1 --spike stage_main@60
+```
+
+- trimite cate un `SensorReading` pe zona la fiecare 2 s la `POST /api/sensor`; `--spike ZONA@SECUNDE` adauga un val (+3/m² in 60 s)
+- `ts` = `State.t` de la `GET /api/state` cand serverul raspunde; altfel `--t0` + secundele scurse
+- daca serverul nu raspunde, citirea merge pe stdout si in `vision/out/readings.jsonl` (o citire pe linie, ignorat de git); serverul e reincercat la 10 s, nu la fiecare citire
+- un `TierEngine` local afiseaza fiecare alerta, deci se vede schimbarea de tier si fara server
+- `--dry-run --fast` = fara server si fara asteptare (cateva secunde pentru 10 minute simulate)
+- `source` e `cv` implicit, pentru ca tine locul modulului CV; `--source sim` daca vreti altfel
+
+Din cod: `make_reading(...)`, `validate_reading(r) -> list[str]`, `SensorSink(url).send(r) -> "posted" | "file"` in `vision/sensor_out.py`.
+
 ## Cum decide (si de ce asa)
 
 | Ce | Alegerea | De ce / alternativa |
