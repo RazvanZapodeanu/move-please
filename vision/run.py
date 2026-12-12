@@ -77,6 +77,11 @@ class CameraSensor:
 
     def __init__(self, cam, counter=None):
         self.cam = cam
+        # per-camera correction of the model's count, from a manual count on this camera's view
+        # (cam_square: DM-Count SHA at 640 px counts ~25% low, see the note in cameras.json)
+        self.count_scale = float(cam.get("count_scale", 1.0))
+        if self.count_scale <= 0:
+            raise ValueError(f"count_scale must be > 0, got {self.count_scale}")
         if counter is None:
             from vision.cv.counter import CrowdCounter
             counter = CrowdCounter(cam.get("model", "DM-Count"), cam.get("weights", "SHA"),
@@ -97,13 +102,13 @@ class CameraSensor:
         area_m2 = geo.ground_area_m2(self.cam["polygon"], self._homography(w, h), w, h)
 
         dmap = self.counter.density_map(frame_a)
-        count = float((dmap * self._zone_weights(dmap.shape)).sum())
+        count = float((dmap * self._zone_weights(dmap.shape)).sum()) * self.count_scale
         density = count / area_m2
 
         g0, g1 = to_gray_small(frame_a), to_gray_small(frame_b)
         vx, vy = ground_velocity(farneback(g0, g1), self._homography(g0.shape[1], g0.shape[0]), dt)
         var = speed_variance(vx, vy, self._zone_weights(g0.shape))
-        return {"count_in_view": count, "area_m2": area_m2, "density": density,
+        return {"count_in_zone": count, "area_m2": area_m2, "density": density,
                 "speed_var": var, "pressure": crowd_pressure(density, var)}
 
 
@@ -180,14 +185,14 @@ def main(argv=None, sensor=None):
         k = spike_factor(elapsed, args.inject_spike_at, args.spike_factor, args.spike_ramp)
         density = min(m["density"] * k, MAX_DENSITY - 0.01)
         zone_area = cam.get("zone_area_m2")
-        count = density * zone_area if zone_area else m["count_in_view"] * k
+        count = density * zone_area if zone_area else m["count_in_zone"] * k
         reading = make_reading(cam["zone_id"], clock.ts(elapsed), density, speed_var=m["speed_var"],
                                count=count, source="cv", confidence=cam.get("confidence", 0.8))
         status = sink.send(reading)
         tier, alert = engine.update(reading, now_real=elapsed)  # planned timeline, also with --fast
         last = reading
 
-        line = (f"[{elapsed:5.0f} s] {cam['zone_id']}: {m['count_in_view']:.0f} in cadru, "
+        line = (f"[{elapsed:5.0f} s] {cam['zone_id']}: {m['count_in_zone']:.0f} in zona, "
                 f"{density:.2f}/m2, var {m['speed_var']:.4f}, P {reading['pressure']:.4f}, {tier}"
                 f"{f' (spike x{k:.2f})' if k > 1 else ''} -> {status}, {time.monotonic() - t_work:.1f} s")
         if not args.quiet:
