@@ -6,7 +6,7 @@ Testele, din radacina repo-ului:
 
 ```
 ..\.venv\Scripts\python.exe -m pytest vision/ -q -m "not slow"   # ~15 s, fara model
-..\.venv\Scripts\python.exe -m pytest vision/ -q -m slow         # ~70 s: LWCC pe crowd.jpg si pe clip
+..\.venv\Scripts\python.exe -m pytest vision/ -q -m slow         # ~40 s: LWCC pe un cadru din clip si pe clip
 ```
 
 ## Pentru server (Dev D): tiers
@@ -161,7 +161,7 @@ Regulile vin inaintea unui model pentru ca fiecare flag are un motiv pe care il 
 
 ## Pentru predare (criteriul 9): ce foloseste vision/
 
-De copiat in README-ul principal / `AI_USAGE.md` de cine le tine. Versiunile sunt cele din `vision/requirements.txt`, iar licentele sunt luate din metadatele pachetelor instalate.
+Librariile serverului si ale web-ului sunt in README-ul principal, sectiunea „Librarii, licente, modele si date”. Versiunile sunt cele din `vision/requirements.txt`, iar licentele sunt luate din metadatele pachetelor instalate.
 
 | Componenta | Versiune | Licenta | La ce o folosim |
 |---|---|---|---|
@@ -176,12 +176,12 @@ De copiat in README-ul principal / `AI_USAGE.md` de cine le tine. Versiunile sun
 **Modele si date:**
 - **Modele.** DM-Count (Wang et al., NeurIPS 2020) e modelul principal, CSRNet (Li et al., CVPR 2018) e rezerva. Ambele vin **pre-antrenate** prin lwcc, pe ShanghaiTech Part A, respectiv Part B (Zhang et al., CVPR 2016). Noi nu am antrenat si nu am ajustat niciun model.
 - **Clipuri de test.** Sunt in `..\crowd_vids`, in afara repo-ului: Pexels, ID-uri 12310138, 14968258 si 15544657 (cel din urma e `cam_square`). Nu le punem in git.
-- **Imaginea de test.** `..\crowd.jpg`, folosita doar de un test lent. Sursa: *de completat*.
+- **Imaginea de test.** Nu mai folosim o imagine separata. Testul lent numara pe primul cadru din clipul Pexels 15544657 (`cam_square`); DM-Count da ~590. Inainte folosea `..\crowd.jpg`, a carei sursa nu era notata nicaieri, asa ca am inlocuit-o cu un cadru dintr-o sursa cunoscuta.
 - **Date sintetice.** `vision/synthetic.py`, seed 42. Nu exista date personale reale nicaieri in `vision/`.
 
 **Unelte AI:**
 - **Claude Code (Claude Opus 5.5).** A scris codul si testele din `vision/`, la cererea lui Dev C. Deciziile, masuratorile si ce nu a mers sunt in `docs/LOG.md`, iar motivele fiecarei metode sunt in tabelele de mai sus.
-- **Dev C.** *De completat de Dev C: ce a scris, ce a decis si ce a verificat el.*
+- **Dev C (Razvan).** Codul si testele din `vision/` le-a scris Claude Code, la cererea lui. Razvan a stabilit ce se construieste si in ce ordine si a aprobat schimbarile de contract (de exemplu `accepted` si `opt_in`, sambata la 12:55). A decis, printre altele: modul demo cu oferte automate, revenirea balancer-ului pe incarcarea de acum, culorile de pe `/ops` legate de pragul de 3 oameni/m², butoanele de scenariu doar pe laptop. A verificat cap-coada pe un telefon real, prin tunel: sambata la 19:20, oferta, acceptul, confirmarea vizitei si vizita pe `/ops`. Tot el a pornit serverul si tunelul pentru demo. Sursa: `docs/LOG.md`.
 - **Nimic din `vision/` nu apeleaza un LLM la rulare.** Textele alertelor sunt template-uri fixe (regula 6).
 
 ## Demo fara model (replay)

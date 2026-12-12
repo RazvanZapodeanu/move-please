@@ -98,9 +98,53 @@ docs/     jurnalul proiectului (LOG.md), criterii, playbook
 - **Dev C:** senzori si siguranta: CV, tier-uri, anti-frauda (`vision/`).
 - **Dev D:** serverul si integrarea (`server/`), preluate in timpul hackathonului de Dev C.
 
+## Librarii, licente, modele si date
+
+Versiunile sunt cele fixate in `server/requirements.txt`, `vision/requirements.txt` si `web/package.json` (cu `web/package-lock.json` pentru dependentele lor). Licentele sunt luate din metadatele pachetelor instalate: `importlib.metadata` pentru Python, `package.json` din `node_modules` pentru web.
+
+**Server (`server/`, Python 3.12).** Serverul importa si `vision.tiers`, `vision.fraud` si `sim/`, deci foloseste si NumPy si scikit-learn.
+
+| Librarie | Versiune | Licenta | La ce o folosim |
+|---|---|---|---|
+| FastAPI | 0.167.0 | MIT | REST si WebSocket; serveste exportul static (`/ops`, `/sponsor`, `/p`) |
+| Starlette (vine cu FastAPI) | 1.10.0 | BSD-3-Clause | rutare, WebSocket, fisiere statice, `TestClient` |
+| uvicorn | 0.56.0 | BSD-3-Clause | serverul ASGI |
+| websockets | 17.4 | BSD-3-Clause | WebSocket-ul din uvicorn |
+| Pydantic (+ pydantic-core 2.50.5) | 2.14.4 | MIT | validarea contractelor: `SensorReading`, join, event, control |
+| NumPy | 2.5.4 | BSD-3-Clause (plus 0BSD, MIT, Zlib, CC0-1.0 pentru parti incluse) | simularea (`sim/`), prognoza, tier-urile, anti-frauda |
+| scikit-learn (cu SciPy 1.18.1, joblib 1.6.0, threadpoolctl 3.8.0) | 1.10.0 | BSD-3-Clause | Isolation Forest in anti-frauda |
+| pytest | 9.2.0 | MIT | teste |
+| httpx2 | 2.18.1 | BSD-3-Clause | clientul HTTP al `TestClient` in teste |
+
+**Web (`web/`).** Fara SDK de harti si fara fonturi sau scripturi de pe CDN: harta e SVG.
+
+| Librarie | Versiune | Licenta | La ce o folosim |
+|---|---|---|---|
+| Next.js | 14.2.31 | MIT | `/ops`, `/sponsor`, `/p`, exportate static |
+| React, React DOM | 18.3.1 | MIT | interfata |
+| Tailwind CSS | 3.4.17 | MIT | stiluri |
+| PostCSS, Autoprefixer | 8.5.6, 10.4.21 | MIT | build-ul CSS |
+| TypeScript | 5.8.3 | Apache-2.0 | tipuri, verificate la build |
+| @types/node, @types/react, @types/react-dom | 22.15.30, 18.3.23, 18.3.7 | MIT | tipuri |
+
+**Vision (`vision/`).** NumPy, scikit-learn, requests (Apache-2.0), OpenCV (Apache-2.0), PyTorch si torchvision (CPU), lwcc (MIT) si pytest. Tabelul complet, cu versiuni si licente, e in [vision/README.md](vision/README.md#pentru-predare-criteriul-9-ce-foloseste-vision).
+
+**Modele si date.**
+- **Modele pre-antrenate:** DM-Count (model principal) si CSRNet (rezerva), luate prin lwcc. Sunt antrenate pe ShanghaiTech Part A si B; noi nu am antrenat si nu am ajustat niciun model.
+- **Clipuri video:** Pexels, ID-urile 12310138, 14968258 si 15544657 (`cam_square`). Nu sunt in git.
+- **Date sintetice:** generate cu seed 42: multimea din `sim/` si `shared/scenarios/saturday.json`, citirile din `vision/synthetic.py`, cele 2000 de vizite cinstite pe care porneste Isolation Forest.
+- **Date personale reale:** niciuna. Festivalul, sponsorii si artistii sunt fictivi.
+
+**Unelte folosite in afara repo-ului.**
+
+| Unealta | Versiune | Licenta | La ce o folosim |
+|---|---|---|---|
+| cloudflared | 2026.12.0 | Apache-2.0 | quick tunnel spre `:8000`, pentru telefoane si `/ops` |
+| Playwright pentru Python, cu Microsoft Edge | 1.66.0 | Apache-2.0 | testele din browser, rulate local (scripturile nu sunt in repo) |
+
 ## Unelte AI
 
-- **Claude Code (Claude Opus 5.5).** A scris codul si testele din `vision/` si `server/`, integrarea si, la cererea lui Dev C, partile din `web/` care vorbesc cu serverul.
+- **Claude Code (Claude Opus 5.5).** A scris codul si testele din `vision/` si `server/` si integrarea. La cererea lui Dev C, a lucrat si in `web/` (partile care vorbesc cu serverul, harta si detaliile din `/ops`, butoanele de scenariu) si in `sim/` (seara pas cu pas, prognoza, scenariul pentru toata seara). Detaliile sunt in [AI_USAGE.md](AI_USAGE.md).
 - **OpenAI Codex.** A asistat la `sim/`, `tests/` si `web/`; detaliile sunt in [AI_USAGE.md](AI_USAGE.md).
 - **Ce s-a decis si de ce:** in `docs/LOG.md`.
 - **Librariile, licentele, modelele pre-antrenate, datele si uneltele AI pentru `vision/`:** sectiunea [Pentru predare (criteriul 9)](vision/README.md#pentru-predare-criteriul-9-ce-foloseste-vision) din `vision/README.md`.

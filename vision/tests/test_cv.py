@@ -1,7 +1,7 @@
 """CV end to end with the real model and clip (slow: ~1 s per reading on CPU).
 
     ..\\.venv\\Scripts\\python.exe -m pytest vision/ -m slow -v
-Skipped when the LWCC weights, the test image or the clip are not on this laptop.
+Skipped when the LWCC weights or the clip (Pexels 15544657, cam_square) are not on this laptop.
 """
 import json
 from pathlib import Path
@@ -13,8 +13,6 @@ from vision.sensor_out import validate_reading
 
 pytestmark = pytest.mark.slow
 
-HACKSTAGE = Path(__file__).resolve().parents[3]
-IMAGE = HACKSTAGE / "crowd.jpg"
 WEIGHTS = Path("/.lwcc/weights/DM-Count_SHA.pth")   # lwcc keeps them at the drive root
 CAM = load_camera("cam_square")
 
@@ -23,13 +21,17 @@ needs_clip = pytest.mark.skipif(not Path(CAM["video"]).exists(), reason="test cl
 
 
 @needs_weights
-@pytest.mark.skipif(not IMAGE.exists(), reason="crowd.jpg not on this laptop")
-def test_counter_counts_people_on_the_test_image():
+@needs_clip
+def test_counter_counts_people_on_a_frame_of_the_clip():
+    # The first frame of the Pexels clip (its source is in vision/README.md); it replaced a test
+    # image whose source was not written down anywhere.
     import cv2
     from vision.cv.counter import CrowdCounter
-    dmap = CrowdCounter().density_map(cv2.imread(str(IMAGE)))
+    ok, frame = cv2.VideoCapture(CAM["video"]).read()
+    assert ok
+    dmap = CrowdCounter().density_map(frame)
     assert dmap.ndim == 2 and dmap.min() >= 0
-    assert 300 < dmap.sum() < 3000          # LWCC's own get_count says ~1100 for this image
+    assert 300 < dmap.sum() < 3000          # DM-Count (SHA) counts ~590 on this frame
 
 
 @needs_weights
