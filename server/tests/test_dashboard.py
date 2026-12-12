@@ -7,7 +7,7 @@ from server.main import create_app
 from server.mock_state import STEP_T, MockEvening, clock
 
 STATE_KEYS = {"t", "clock", "seed", "speed", "zones", "boosts", "alerts", "metrics"}
-ZONE_KEYS = {"id", "count", "density", "load", "wait_s", "tier", "trend", "pressure"}
+ZONE_KEYS = {"id", "count", "density", "load", "wait_s", "tier", "trend", "pressure", "load_15m"}
 METRIC_KEYS = {"peak_density", "minutes_over_4", "avg_wait_bar_s", "exit_rate_ppm",
                "moved_total", "reward_cost_lei", "sponsor_visits", "accept_rate", "peak_density_without"}
 BOOST_KEYS = {"id", "type", "from_zones", "to_zone", "reward", "starts_t", "expires_t",
@@ -23,6 +23,7 @@ def check_state(s):
         assert set(z) == ZONE_KEYS
         assert isinstance(z["count"], int) and z["count"] >= 0
         assert z["tier"] in {"normal", "advisory", "warning", "critical"}
+        assert z["load_15m"] >= 0  # 15-minute forecast (sim/forecast.py)
     assert set(s["metrics"]) == METRIC_KEYS
     for b in s["boosts"]:
         assert set(b) == BOOST_KEYS and set(b["reward"]) == REWARD_KEYS

@@ -131,6 +131,16 @@ def test_real_run_follows_the_contract(run):
         assert b["targets"] >= b["claimed"] >= 0
 
 
+def test_real_run_has_the_15_minute_forecast_and_the_balancer_starts_on_it(run):
+    """sim/forecast.py: every zone carries load_15m; the first boost leaves stage_main before its
+    load reaches 0.85, because its forecast is already over."""
+    assert all("load_15m" in z for step in run["steps"] for z in step["zones"])
+    first = run["boosts"][0]
+    step = run["steps"][first["starts_t"] // run["dt_s"]]
+    main = next(z for z in step["zones"] if z["id"] == first["from_zones"][0])
+    assert main["load"] <= 0.85 < main["load_15m"]
+
+
 def test_real_balancer_boosts_stay_within_20_percent(run):
     """Rule 2 per wave: the boosts that start together from a zone target <= 20% of its people."""
     waves = {}
@@ -275,8 +285,8 @@ def test_loop_point_is_after_the_last_change():
 
 
 def test_real_evening_loops_after_the_last_boost_ends(run):
-    assert activity_end(run) == 5420               # zones still from t = 4530, last boost ends 5420
-    assert SimEvening(ZONES, run).loop_t == 5420 + LOOP_HOLD_S
+    assert activity_end(run) == 5230               # zones still from t = 4340, last boost ends 5230
+    assert SimEvening(ZONES, run).loop_t == 5230 + LOOP_HOLD_S
 
 
 def test_hub_starts_the_evening_again_and_phones_keep_rule_3():
@@ -342,8 +352,9 @@ def test_real_evening_without_is_worse_than_with(run):
     ev = SimEvening(ZONES, run, baseline=off)
     ev.t = ev.end_t
     m = ev.state()["metrics"]
-    # what `python -m sim.run` prints for seed 42 (Dev A, LOG "Saturday surge"): OFF 2.7115, ON 2.2437
-    assert round(m["peak_density_without"], 4) == 2.7115 and round(m["peak_density"], 4) == 2.2437
+    # what `python -m sim.run` prints for seed 42: OFF 2.7115, ON 2.2504 (balancer on the 15-minute
+    # forecast; 2.2437 when it started on the load now, before sim/forecast.py)
+    assert round(m["peak_density_without"], 4) == 2.7115 and round(m["peak_density"], 4) == 2.2504
 
 
 def test_hub_sends_peak_without():

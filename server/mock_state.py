@@ -14,6 +14,7 @@ import math
 
 import numpy as np
 
+from sim.forecast import LoadForecast
 from server.evening import SEED, SPEED, START_CLOCK_S, STEP_T, TICK_S, clock, load_zones  # noqa: F401
 from vision.tiers import TIER_LEVEL
 
@@ -76,6 +77,7 @@ class MockEvening:
         self.loop_t = None  # the mock's curves go on forever: no demo loop
         self.peak_density = 0.0
         self.seconds_over_4 = 0
+        self.forecast = LoadForecast(STEP_T)  # the same 15-minute forecast as the sim (sim/forecast.py)
         self.zone_states = self._zone_states()
 
     def step(self):
@@ -104,6 +106,9 @@ class MockEvening:
                 "trend": round(curve_load(zone["id"], self.t) - curve_load(zone["id"], self.t - 60), 4),
                 "pressure": round(density * PRESSURE_PER_DENSITY, 4),
             })
+        load_15m = self.forecast.update([z["load"] for z in out])
+        for z, ahead in zip(out, load_15m):
+            z["load_15m"] = round(float(ahead), 4)
         densest = max(z["density"] for z in out)
         self.peak_density = max(self.peak_density, densest)
         if densest > 4:

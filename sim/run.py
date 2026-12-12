@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from .balancer import AttendeePool, BoostRequest, plan_boosts, select_targets
+from .forecast import LoadForecast
 
 SEED = 42
 PEOPLE_PER_AGENT = 5
@@ -78,7 +79,9 @@ def _tier(density: float) -> str:
 
 
 def simulate(minutes: int | None = None, *, scenario: str = "saturday", balancer: bool = True,
-             seed: int | None = None) -> list[State]:
+             seed: int | None = None, forecast: bool = True) -> list[State]:
+    """forecast=False: the balancer reacts to the load now, not to the 15-minute forecast
+    (the behavior before the forecast; kept for comparison and tests)."""
     scenario_data = load_scenario(scenario)
     effective_seed = int(scenario_data.get("seed", SEED) if seed is None else seed)
     dt_s = int(scenario_data.get("dt_s", STEP_S))
@@ -109,6 +112,7 @@ def simulate(minutes: int | None = None, *, scenario: str = "saturday", balancer
     steps = max(1, duration_s // dt_s)
     zone_index = {zone.id: i for i, zone in enumerate(zones)}
     hot_active = False
+    forecaster = LoadForecast(dt_s)
     for step in range(steps + 1):
         t = step * dt_s
         counts_agents = np.bincount(assignment, minlength=len(zones))
@@ -116,16 +120,20 @@ def simulate(minutes: int | None = None, *, scenario: str = "saturday", balancer
         density = people / np.asarray([z.area_m2 for z in zones])
         loads = people / np.asarray([z.capacity_plan for z in zones])
         peak_density = max(peak_density, float(density.max()))
+        load_15m = forecaster.update(loads)
+        # The balancer starts on the 15-minute forecast, never below the load now: a zone already
+        # over 0.85 still counts as hot even when its forecast is falling.
+        trigger = np.maximum(loads, load_15m) if forecast else loads
         boosts = []
-        hot = int(np.argmax(loads))
-        hot_active = loads[hot] > 0.85 or (hot_active and loads[hot] > 0.75)
+        hot = int(np.argmax(trigger))
+        hot_active = trigger[hot] > 0.85 or (hot_active and trigger[hot] > 0.75)
         if balancer and hot_active:
             cold_idx = np.flatnonzero((loads < 0.5) & (np.arange(len(zones)) != hot))
             cold = {zones[i].id: max(1, int((0.5 - loads[i]) * zones[i].capacity_plan)) for i in cold_idx}
             zone_ids = {z.id: _tier(float(density[i])) for i, z in enumerate(zones)}
             routes = {zones[i].id: [zones[hot].id, zones[i].id] for i in cold_idx}
             # Rebalancing is allowed only when it has multiple cool destinations.
-            request = BoostRequest(zones[hot].id, int(people[hot]), float(loads[hot]), cold, zone_ids, routes)
+            request = BoostRequest(zones[hot].id, int(people[hot]), float(trigger[hot]), cold, zone_ids, routes)
             # Target up to 20% of the hot-zone crowd per boost wave. At 45%
             # acceptance, each wave moves about 9%; planner enforces the hard cap.
             requested_people = int(people[hot] * 0.20)
@@ -161,7 +169,8 @@ def simulate(minutes: int | None = None, *, scenario: str = "saturday", balancer
                     moved_total += len(accepted) * people_per_agent
         zones_state = [{"id": z.id, "count": int(people[i]), "density": round(float(density[i]), 4),
                         "load": round(float(loads[i]), 4), "wait_s": 0, "tier": _tier(float(density[i])),
-                        "trend": 0.0, "pressure": 0.0} for i, z in enumerate(zones)]
+                        "trend": round(float(forecaster.trend_per_min[i]), 4), "pressure": 0.0,
+                        "load_15m": round(float(load_15m[i]), 4)} for i, z in enumerate(zones)]
         minute_of_day = 18 * 60 + t // 60
         clock = f"{minute_of_day // 60 % 24:02d}:{minute_of_day % 60:02d}"
         states.append(State(t, clock, effective_seed, 60, zones_state, boosts, [], {

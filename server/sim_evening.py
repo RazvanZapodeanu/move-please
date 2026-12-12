@@ -83,7 +83,7 @@ def load_run(scenario=SCENARIO, balancer=True):
 
 
 # Demo loop: how long the last picture stays on /ops before the evening starts again (10 s real at
-# speed 60). saturday.json stops moving at t = 5420 (last boost ends; zones still from t = 4530).
+# speed 60). saturday.json stops moving at t = 5230 (last boost ends; zones still from t = 4340).
 LOOP_HOLD_S = 600
 
 

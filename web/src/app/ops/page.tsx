@@ -10,6 +10,9 @@ const tierStyle = {
   critical: { color: "#ff657a", label: "Critical", icon: "✦" },
 };
 const fmt = (n: number) => new Intl.NumberFormat("en-US").format(n);
+const pct = (load: number) => `${Math.round(load * 100)}%`;
+// 15-minute forecast from the engine (sim/forecast.py: EWMA + trend); absent on old servers
+const ahead = (zone: { load_15m?: number }) => zone.load_15m == null ? null : `in 15 min: ${pct(zone.load_15m)}`;
 
 export default function OpsPage() {
   const { state, connected } = useDashboard();
@@ -32,9 +35,10 @@ export default function OpsPage() {
               const cx = meta.polygon.reduce((s, p) => s + p[0], 0) / meta.polygon.length;
               const cy = meta.polygon.reduce((s, p) => s + p[1], 0) / meta.polygon.length;
               return <g key={id}><polygon points={points} fill={status.color} fillOpacity={.13 + Math.min(zone.load, 1) * .2} stroke={status.color} strokeWidth="2" />
-                <text x={cx} y={cy - 9} textAnchor="middle" fill={status.color} fontSize="12">{meta.type === "stage" ? "♫" : meta.type === "food" ? "✣" : meta.type === "bar" ? "◒" : meta.type === "sponsor" ? "✧" : "☼"}</text>
-                <text x={cx} y={cy + 10} textAnchor="middle" fill="#f3f5f8" fontSize="11" fontWeight="600">{meta.name}</text>
-                <text x={cx} y={cy + 27} textAnchor="middle" fill={status.color} fontSize="10">{Math.round(zone.load * 100)}% · {zone.density.toFixed(2)}/m²</text>
+                <text x={cx} y={cy - 18} textAnchor="middle" fill={status.color} fontSize="12">{meta.type === "stage" ? "♫" : meta.type === "food" ? "✣" : meta.type === "bar" ? "◒" : meta.type === "sponsor" ? "✧" : "☼"}</text>
+                <text x={cx} y={cy + 1} textAnchor="middle" fill="#f3f5f8" fontSize="11" fontWeight="600">{meta.name}</text>
+                <text x={cx} y={cy + 17} textAnchor="middle" fill={status.color} fontSize="10">{pct(zone.load)} · {zone.density.toFixed(2)}/m²</text>
+                {ahead(zone) && <text x={cx} y={cy + 31} textAnchor="middle" fill="#9aa6b8" fontSize="9">{ahead(zone)}</text>}
               </g>;
             })}
             <text x="24" y="414" fill="#657084" fontSize="9">N ↑ · Festival grounds · illustrative layout</text>
@@ -49,7 +53,7 @@ export default function OpsPage() {
           <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-800 pt-4"><div><div className="eyebrow">Vizite (simulate)</div><div className="mt-1 text-xl font-semibold">{fmt(state.metrics.sponsor_visits)}</div></div><div><div className="eyebrow">REWARD SPEND</div><div className="mt-1 text-xl font-semibold">{fmt(state.metrics.reward_cost_lei)} lei</div></div></div>
         </div>
         {promotions.length > 0 && <div className="panel p-5"><div className="eyebrow">ACTIVE BOOSTS</div><div className="mt-3 space-y-3">{promotions.map((promotion) => <div key={promotion.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3"><div className="flex items-center justify-between gap-2"><div className="text-sm font-semibold">{promotion.reward.label}</div><span className="rounded-full bg-emerald-950 px-2 py-1 text-[9px] text-emerald-300">ACTIVE</span></div><div className="mt-1 text-xs text-slate-400">{promotion.sponsor_name} → {zoneMeta[promotion.to_zone]?.name ?? promotion.to_zone}</div><div className="mt-2 text-[10px] text-slate-500">{promotion.from_zones.map((id) => zoneMeta[id]?.name ?? id).join(", ")} · {Math.round(promotion.target_fraction * 100)}% target{promotion.min_age === 18 ? " · 18+ ONLY" : ""}</div></div>)}</div></div>}
-        <div className="panel p-5"><div className="flex items-center justify-between"><div className="eyebrow">ZONE SNAPSHOT</div><span className="text-[10px] text-slate-500">updates at 2 Hz</span></div><div className="mt-3 divide-y divide-slate-800">{state.zones.map((zone) => { const status = tierStyle[zone.tier]; const name = zoneMeta[zone.id]?.name ?? zone.id; return <div key={zone.id} className="flex items-center justify-between py-3"><div><div className="text-sm font-medium">{name}</div><div className="mt-1 text-xs text-slate-500">{fmt(zone.count)} people · wait {Math.round(zone.wait_s / 60)}m</div></div><div className="text-right"><div className="text-sm font-semibold tabular-nums">{Math.round(zone.load * 100)}%</div><div className="mt-1 text-[10px]" style={{ color: status.color }}>{status.icon} {status.label}</div></div></div>; })}</div></div>
+        <div className="panel p-5"><div className="flex items-center justify-between"><div className="eyebrow">ZONE SNAPSHOT</div><span className="text-[10px] text-slate-500">updates at 2 Hz</span></div><div className="mt-3 divide-y divide-slate-800">{state.zones.map((zone) => { const status = tierStyle[zone.tier]; const name = zoneMeta[zone.id]?.name ?? zone.id; return <div key={zone.id} className="flex items-center justify-between py-3"><div><div className="text-sm font-medium">{name}</div><div className="mt-1 text-xs text-slate-500">{fmt(zone.count)} people · wait {Math.round(zone.wait_s / 60)}m</div></div><div className="text-right"><div className="text-sm font-semibold tabular-nums">{pct(zone.load)}</div>{ahead(zone) && <div className="text-[10px] tabular-nums text-slate-500">{ahead(zone)}</div>}<div className="mt-1 text-[10px]" style={{ color: status.color }}>{status.icon} {status.label}</div></div></div>; })}</div></div>
         </aside>
       </div>
       <footer className="mx-auto mt-6 flex max-w-[1480px] justify-between text-[10px] text-slate-600"><span>Fictional demo data · Safety tiers from engine</span><span>MOVE, PLEASE! · seed {state.seed}</span></footer>

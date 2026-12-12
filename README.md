@@ -15,7 +15,7 @@ Load balancer de multime, in timp real, pentru festivaluri (Hackstage 2026). Can
 
 ## Ce merge acum
 
-- **Simularea, fara si cu balancer.** O seara de festival fictiva (6 zone, 155.000 de oameni, seed 42) ruleaza de doua ori. Pe `/ops`, varful de densitate e **2,71 oameni/m² fara balancer** si **2,24 cu balancer (−17%)**, exact cifrele pe care le da `python -m sim.run`. Metrica e cea mai mare densitate medie de zona (oameni / suprafata zonei) atinsa pana in acel moment. Tot acolo, la finalul serii: **20.535 de vizite (simulate)** si **102.675 lei** cost al recompenselor (5 lei pe vizita). Harta se actualizeaza de 2 ori pe secunda.
+- **Simularea, fara si cu balancer.** O seara de festival fictiva (6 zone, 155.000 de oameni, seed 42) ruleaza de doua ori. Pe `/ops`, varful de densitate e **2,71 oameni/m² fara balancer** si **2,25 cu balancer (−17%)**, exact cifrele pe care le da `python -m sim.run`. Metrica e cea mai mare densitate medie de zona (oameni / suprafata zonei) atinsa pana in acel moment. Tot acolo, la finalul serii: **20.485 de vizite (simulate)** si **102.425 lei** cost al recompenselor (5 lei pe vizita). Harta se actualizeaza de 2 ori pe secunda.
 - **Oferte pe telefon, din QR.** Pagina `/p` cere grupa de varsta si un „Da” explicit, apoi primeste ofertele pe WebSocket (sunet, flash, ecran aprins). Acceptul si confirmarea vizitei trec prin anti-frauda: drumul pe jos (pentru `too_fast` si `impossible_travel`), duplicate, rafale si intrari-iesiri repetate (farming). Isolation Forest e implementat, dar inca neactivat pe server (vezi „AI/ML in produs”). Codul de confirmare se roteste la 30 s.
 - **Reguli de siguranta, verificate de server la fiecare oferta:**
   - nimeni nu e trimis spre sau printr-o zona in warning (circuit breaker);
@@ -39,12 +39,13 @@ AI-ul ruleaza in produs, nu a fost folosit doar la scrierea codului. Mai jos e d
 - **Numararea multimii din video (deep learning).** Modelul DM-Count (retea convolutionala, pre-antrenata pe ShanghaiTech Part A, prin lwcc) transforma un cadru la fiecare 2 s intr-o harta de densitate, pe CPU (~1,1 s pe citire). Suma pe zona da numarul de oameni, corectat cu factorul 1,34 din numaratoarea manuala; impartit la aria reala, da pers/m². Ruleaza in `vision/cv/counter.py`, prin `python -m vision.run --camera cam_square`. In demo se pot reda si citirile inregistrate cu acelasi model (`--replay`), fara sa mai ruleze modelul. Rezerva: CSRNet. N-am antrenat si n-am ajustat niciun model.
 - **Detectia de anomalii pe densitate (statistica, nu ML antrenat).** `vision/tiers.py` calculeaza un z-score robust (mediana/MAD pe ultimele 30 min), CUSUM pentru cresteri care se aduna si presiunea Helbing (densitate × varianta vitezelor din fluxul optic). Din ele ies tier-urile care blocheaza ofertele (regula 1). Ruleaza pe server, la fiecare citire.
 - **Isolation Forest (ML nesupervizat) in anti-frauda.** E implementat si testat in `vision/fraud.py`: pe datele de test prinde un trisor aflat chiar peste limita regulii `too_fast` pe 30 din 30 de seed-uri, cu 1,3% alarme false pe claim-uri cinstite. Dar serverul nu il antreneaza in timpul serii (`fit_model` nu e apelat), deci in demo-ul live anti-frauda merge doar pe reguli.
+- **Prognoza pe 15 minute (statistica, nu ML antrenat).** `sim/forecast.py` netezeste incarcarea fiecarei zone cu EWMA (alpha 0,3 la fiecare pas de 10 s) si ii adauga tendinta (metoda Holt), apoi o prelungeste 15 minute. `/ops` o arata la fiecare zona („in 15 min: X%”), iar balancer-ul porneste pe ea.
 - **Balancer-ul (`sim/balancer.py`) e pe reguli, nu ML.**
-  - zona fierbinte: incarcare peste 85% (se opreste sub 75%); zone reci: sub 50%;
+  - zona fierbinte: incarcarea prognozata peste 85% (sau cea de acum, daca e mai mare; se opreste sub 75%); zone reci: sub 50% acum;
   - doar trasee fara zone in warning;
   - cel mult 20% din zona, impartit pe cel putin doua zone reci, dupa locul liber din fiecare.
 
-  In simulare, 45% dintre cei care primesc o oferta o accepta (aleator, cu seed). Netezirea EWMA si prognoza pe 15 minute din plan nu sunt implementate.
+  In simulare, 45% dintre cei care primesc o oferta o accepta (aleator, cu seed). Cu prognoza, balancer-ul porneste la 18:10 in loc de 18:14 (`t` = 650 in loc de 850), dar varful ramane practic acelasi (2,25 fata de 2,24 fara prognoza): limita e locul liber din zonele reci (pana la 50%), nu momentul pornirii.
 - **Fara LLM la rulare.** Textele catre public si alertele sunt template-uri fixe.
 
 ## Ce e simulat si ce e real
@@ -57,7 +58,7 @@ AI-ul ruleaza in produs, nu a fost folosit doar la scrierea codului. Mai jos e d
 
 **Limite cunoscute:**
 - **Tier-ul camerei** blocheaza ofertele, dar nu schimba multimea simulata, pentru ca seara e calculata dinainte.
-- **Seara se misca** doar in primele ~76 s; apoi reia singura de la 18:00 (bucla de demo).
+- **Seara se misca** doar in primele ~72 s; apoi reia singura de la 18:00 (bucla de demo).
 - **Mod demo** (implicit): fiecare telefon primeste oferte de test automate (prima la ~15 s, apoi la ~60 s), cu aceleasi reguli.
 
 ## Cum il pornesti
