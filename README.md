@@ -2,21 +2,50 @@
 
 Load balancer de multime, in timp real, pentru festivaluri (Hackstage 2026). Cand o zona se umple, sistemul trimite oferte optionale (o recompensa intr-o zona mai libera) unei parti mici din public, direct pe telefon, dintr-un QR, fara aplicatie. Siguranta are prioritate: o camera masoara densitatea, iar nicio oferta nu trimite oameni spre o zona aglomerata.
 
+<p>
+  <img src="docs/img/ops.png" alt="/ops: harta zonelor si varful de densitate fara si cu balancer" width="620">
+  <img src="docs/img/phone.png" alt="/p pe telefon: o oferta optionala" width="200">
+</p>
+
+*Stanga: `/ops`, ecranul de operatiuni. Dreapta: `/p` pe un telefon, cu o oferta primita singura. Ambele sunt capturi din serverul care ruleaza demo-ul.*
+
+**Problema.** La Beach, Please! 2026, in ziua a treia, au fost 155.000 de participanti intr-o singura zi ([Zile si Nopti, 12 iulie 2026](https://zilesinopti.ro/?p=867524)). La o asemenea multime, o zona care se umple peste limita devine un risc de siguranta, iar zonele libere din jur raman nefolosite. Seara noastra simulata are aceeasi marime: 155.000 de oameni.
+
 **Demo live:** https://mike-drag-allowed-promoted.trycloudflare.com/ops/ (telefoanele: aceeasi adresa, cu `/p/` la final). Linkul e temporar si merge doar cat ruleaza laptopul cu serverul.
 
 ## Ce merge acum
 
-- **Simularea, fara si cu balancer.** O seara de festival fictiva (6 zone, 155.000 de oameni, seed 42) ruleaza de doua ori. Pe `/ops`, varful de densitate e **2,71 oameni/m² fara balancer** si **2,24 cu balancer (−17%)**, exact cifrele pe care le da `python -m sim.run`. Metrica e cea mai mare densitate medie de zona (oameni / suprafata zonei) atinsa pana in acel moment. Tot acolo: **20.535 de vizite (simulate)** si **102.675 lei** cost al recompenselor (5 lei pe vizita). Harta se actualizeaza de 2 ori pe secunda.
-- **Oferte pe telefon, din QR.** Pagina `/p` cere grupa de varsta si un „Da” explicit, apoi primeste ofertele pe WebSocket (sunet, flash, ecran aprins). Acceptul si confirmarea vizitei trec prin anti-frauda: drumul pe jos (pentru `too_fast` si `impossible_travel`), duplicate, rafale, intrari-iesiri repetate (farming) si, optional, Isolation Forest. Codul de confirmare se roteste la 30 s.
+- **Simularea, fara si cu balancer.** O seara de festival fictiva (6 zone, 155.000 de oameni, seed 42) ruleaza de doua ori. Pe `/ops`, varful de densitate e **2,71 oameni/m² fara balancer** si **2,24 cu balancer (−17%)**, exact cifrele pe care le da `python -m sim.run`. Metrica e cea mai mare densitate medie de zona (oameni / suprafata zonei) atinsa pana in acel moment. Tot acolo, la finalul serii: **20.535 de vizite (simulate)** si **102.675 lei** cost al recompenselor (5 lei pe vizita). Harta se actualizeaza de 2 ori pe secunda.
+- **Oferte pe telefon, din QR.** Pagina `/p` cere grupa de varsta si un „Da” explicit, apoi primeste ofertele pe WebSocket (sunet, flash, ecran aprins). Acceptul si confirmarea vizitei trec prin anti-frauda: drumul pe jos (pentru `too_fast` si `impossible_travel`), duplicate, rafale si intrari-iesiri repetate (farming). Isolation Forest e implementat, dar inca neactivat pe server (vezi „AI/ML in produs”). Codul de confirmare se roteste la 30 s.
 - **Reguli de siguranta, verificate de server la fiecare oferta:**
   - nimeni nu e trimis spre sau printr-o zona in warning (circuit breaker);
   - un boost atinge cel mult 20% din oamenii unei zone;
-  - maxim 3 oferte pe seara, la cel putin 30 de minute distanta, doar cu opt-in;
+  - maxim 3 oferte pe seara, la cel putin 30 de minute simulate distanta (30 s reale in demo, la viteza 60x), doar cu opt-in;
   - nimic cu alcool sub 18 ani si nicio oferta tintita sub 16 ani;
   - texte publice neutre.
 
   Tier-urile (normal, advisory, warning, critical) vin din pragurile 3 / 4 / 5 pers/m², plus abatere robusta (mediana/MAD), CUSUM, presiune si histerezis. Prin tunel, comenzile de operator (reset, senzori, confirmarea alertelor) sunt blocate (403).
 - **Camera calibrata pe o numaratoare manuala.** Densitatea vine din video, cu DM-Count pre-antrenat: suma hartii de densitate pe zona, impartita la aria reala (omografie). Pe clipul de test, modelul numara cu ~25% sub o numaratoare de mana (124 de capete), asa ca am pus un factor de 1,34. Un val de densitate injectat da warning in 8-12 s (8 s cu modelul pe video, ~12 s pe server, din replay), apare ca alerta pe `/ops` si opreste ofertele spre zona camerei. Detalii in [vision/README.md](vision/README.md#cv-pe-video).
+
+## Cine plateste
+
+- **Sponsorii** platesc pentru fiecare vizita confirmata la zona sau la standul lor (in simulare, 5 lei pe vizita). Pe `/ops` se vad numarul de vizite si costul total al recompenselor.
+- **Festivalul** castiga zone mai putin aglomerate (mai putin risc, cozi mai scurte) si vanzari mai mari la barurile si standurile din zonele libere, unde oamenii ajung datorita ofertelor.
+
+## AI/ML in produs
+
+AI-ul ruleaza in produs, nu a fost folosit doar la scrierea codului. Mai jos e doar ce exista in cod si unde ruleaza.
+
+- **Numararea multimii din video (deep learning).** Modelul DM-Count (retea convolutionala, pre-antrenata pe ShanghaiTech Part A, prin lwcc) transforma un cadru la fiecare 2 s intr-o harta de densitate, pe CPU (~1,1 s pe citire). Suma pe zona da numarul de oameni, corectat cu factorul 1,34 din numaratoarea manuala; impartit la aria reala, da pers/m². Ruleaza in `vision/cv/counter.py`, prin `python -m vision.run --camera cam_square`. In demo se pot reda si citirile inregistrate cu acelasi model (`--replay`), fara sa mai ruleze modelul. Rezerva: CSRNet. N-am antrenat si n-am ajustat niciun model.
+- **Detectia de anomalii pe densitate (statistica, nu ML antrenat).** `vision/tiers.py` calculeaza un z-score robust (mediana/MAD pe ultimele 30 min), CUSUM pentru cresteri care se aduna si presiunea Helbing (densitate × varianta vitezelor din fluxul optic). Din ele ies tier-urile care blocheaza ofertele (regula 1). Ruleaza pe server, la fiecare citire.
+- **Isolation Forest (ML nesupervizat) in anti-frauda.** E implementat si testat in `vision/fraud.py`: pe datele de test prinde un trisor aflat chiar peste limita regulii `too_fast` pe 30 din 30 de seed-uri, cu 1,3% alarme false pe claim-uri cinstite. Dar serverul nu il antreneaza in timpul serii (`fit_model` nu e apelat), deci in demo-ul live anti-frauda merge doar pe reguli.
+- **Balancer-ul (`sim/balancer.py`) e pe reguli, nu ML.**
+  - zona fierbinte: incarcare peste 85% (se opreste sub 75%); zone reci: sub 50%;
+  - doar trasee fara zone in warning;
+  - cel mult 20% din zona, impartit pe cel putin doua zone reci, dupa locul liber din fiecare.
+
+  In simulare, 45% dintre cei care primesc o oferta o accepta (aleator, cu seed). Netezirea EWMA si prognoza pe 15 minute din plan nu sunt implementate.
+- **Fara LLM la rulare.** Textele catre public si alertele sunt template-uri fixe.
 
 ## Ce e simulat si ce e real
 
@@ -73,4 +102,3 @@ docs/     jurnalul proiectului (LOG.md), criterii, playbook
 - **OpenAI Codex.** A asistat la `sim/`, `tests/` si `web/`; detaliile sunt in [AI_USAGE.md](AI_USAGE.md).
 - **Ce s-a decis si de ce:** in `docs/LOG.md`.
 - **Librariile, licentele, modelele pre-antrenate, datele si uneltele AI pentru `vision/`:** sectiunea [Pentru predare (criteriul 9)](vision/README.md#pentru-predare-criteriul-9-ce-foloseste-vision) din `vision/README.md`.
-- **La rulare nu se apeleaza niciun LLM:** textele catre public si alertele sunt template-uri fixe.
