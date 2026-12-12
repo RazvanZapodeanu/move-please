@@ -61,12 +61,13 @@ det = FraudDetector(scenario["zones"])
 @app.post("/api/event")
 async def event(e: dict):
     flags = det.check(e)                       # apelati pentru TOATE evenimentele, in ordinea ts
-    if e["type"] == "claim" and flags:
+    blocking = [f for f in flags if f != "unusual_pattern"]
+    if e["type"] == "claim" and blocking:
         return {"ok": False, "flags": flags}   # fara vizita verificata, fara recompensa
-    ...
+    ...                                        # "unusual_pattern" singur: claim acceptat, marcat in /ops
 ```
 
-Flag-uri posibile: `impossible_travel`, `too_fast`, `burst`, `duplicate`, `farming`. Un cod rotit (camp optional `code` pe claim) e verificat la `duplicate`; contractul nu il cere, deci daca lipseste se verifica doar perechea (participant, boost).
+Flag-uri posibile: `impossible_travel`, `too_fast`, `burst`, `duplicate`, `farming` (reguli: refuzati claim-ul) si `unusual_pattern` (modelul, doar dupa `det.fit_model()`, apelat din cand in cand, de exemplu la 10 minute simulate: aratati-l in /ops pentru review, nu refuzati pe baza lui). Un cod rotit (camp optional `code` pe claim) e verificat la `duplicate`; contractul nu il cere, deci daca lipseste se verifica doar perechea (participant, boost).
 
 ## Citiri false pentru integrare (pana merge CV-ul)
 
@@ -134,4 +135,11 @@ Verificat pe date sintetice (`vision/synthetic.py`, seed 42, plus 30-100 de seed
 | duplicate | acelasi participant + boost de doua ori, sau acelasi cod refolosit | cea mai ieftina frauda; in productie codul se roteste la 30 s si tap-ul pe bratara e unic |
 | farming | ≥ 3 cicluri leave → checkin in aceeasi zona in 30 min | cineva care intra si iese doar ca sa prinda boost-uri; 3 intoarceri pe seara sunt normale |
 
-Regulile vin inaintea unui model pentru ca fiecare flag are un motiv pe care il intelege ops si il poate audita sponsorul, si merg de la primul claim, fara date de antrenare. Un Isolation Forest peste (claims pe ora, distanta, timp accept → claim) e urmatorul pas, ca sa prinda tipare pe care nu le-am scris ca regula.
+Regulile vin inaintea unui model pentru ca fiecare flag are un motiv pe care il intelege ops si il poate audita sponsorul, si merg de la primul claim, fara date de antrenare.
+
+**Peste reguli: Isolation Forest (optional).** Dupa `det.fit_model()` (de la 50 de claim-uri in sus), claim-urile care scapa de toate regulile, dar nu seamana cu ale nimanui altcuiva in seara respectiva, primesc `unusual_pattern`.
+- **Feature-uri:** claim-uri in ultima ora si ritmul (timp de la accept / timp de mers).
+- **De ce nesupervizat:** nu avem frauda etichetata, iar frauda e rara.
+- **Exemplu din teste:** cineva care face 4 claim-uri intr-o ora, fiecare la 0,6 × timpul de mers, e chiar peste limita regulii `too_fast` (0,5 ×). Modelul il prinde pe 30/30 seed-uri, cu 1,3% alarme false pe claim-uri cinstite.
+- **Doua feature-uri, nu trei.** Cu „minute de la accept”, care e aproape aceeasi informatie ca ritmul, prindea doar 20/30: dimensiunile redundante dilueaza izolarea. Isolation Forest nici nu extrapoleaza: un punct in afara intervalului de antrenare e tratat ca marginea, deci datele „cinstite” trebuie sa fie variate.
+- **Folosire:** `unusual_pattern` e pentru review in /ops, nu pentru a refuza singur o recompensa.

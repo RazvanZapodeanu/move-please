@@ -31,3 +31,9 @@ Done: CV pe video - vision/cv/ (counter: LWCC DM-Count pe cadre din memorie; geo
 Decided: 640 px pentru model (~1,1 s/citire cu decodarea, rezerva fata de 2 s); varianta vitezelor fata de media LOCALA (o procesiune unitara nu e turbulenta); rampa implicita a spike-ului de demo 60 s, ca escaladarea sa fie vizibila (advisory +4 s, warning +8 s, critical +12 s)
 Didn't work: rampa de 20 s sarea direct la critical in 4 s (zgomotul CV e mic); o prima rulare a mers cu 3,3 s/citire din cauza unei incarcari externe, cele urmatoare cu 1,1 s
 Next: calibrarea cam_square e aproximativa (scara din latimea umerilor); zone_id "exit_e1" e provizoriu pana face Dev A shared/scenarios/saturday.json; criteriul 6 cap-coada cand Dev D are /api/sensor
+
+## Sambata 11:25 (Dev C)
+Done: Isolation Forest optional peste regulile anti-frauda (FraudDetector.fit_model, flag "unusual_pattern"); 92 de teste trec
+Decided: doar 2 feature-uri (claim-uri in ultima ora, ritm = timp de la accept / timp de mers), contaminare 2%; "unusual_pattern" e doar pentru review in /ops, nu refuza singur recompensa
+Didn't work: cu un al 3-lea feature ("minute de la accept", aproape acelasi lucru ca ritmul) si cu date cinstite prea uniforme, fraudulosul de test era prins pe 2-20 din 30 de seed-uri; acum 30/30, cu 1,3% alarme false
+Next: Dev D: exemplul din vision/README.md separa flag-urile care refuza claim-ul de "unusual_pattern"

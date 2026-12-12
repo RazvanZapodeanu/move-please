@@ -2,6 +2,7 @@
 
     A --120 s-- B --180 s-- C        A --600 s-- D        (A -> C = 300 s, via B)
 """
+import numpy as np
 import pytest
 
 from vision.fraud import FraudDetector, build_graph, shortest_walks
@@ -132,3 +133,53 @@ def test_flags_accumulate_per_attendee(det):
     det.check(ev("a_x", "claim", 20, "C"))
     assert det.flags("a_x") == {"too_fast": 2, "duplicate": 1}
     assert det.flags("someone_else") == {}
+
+
+# ---------------------------------------------------------------- Isolation Forest (optional layer)
+
+def _honest_claim(det, who, boost_id, target, t0, rng):
+    det.add_boost({"id": boost_id, "to_zone": target, "targets": 20})
+    pace = float(np.clip(rng.normal(1.3, 0.2), 0.8, 2.5))     # walk time x 0.8 .. 2.5
+    det.check(ev(who, "accept", t0, "A", boost_id=boost_id))
+    return det.check(ev(who, "claim", t0 + det.walk_time("A", target) * pace, target, boost_id=boost_id))
+
+
+def _honest_evening(det, n=200, seed=42):
+    """n honest attendees: accept in A, walk to B, C or D (2, 5 or 10 min) at their own pace;
+    30% take a second boost 40 min later (rule 3 allows at most 2 notifications in an hour)."""
+    rng = np.random.default_rng(seed)
+    for i in range(n):
+        for k in range(1 + int(rng.random() < 0.3)):
+            flags = _honest_claim(det, f"h_{i}", f"h{i}_{k}", str(rng.choice(["B", "C", "D"])),
+                                  60.0 * i + 2400 * k, rng)
+            assert flags == []                                # no model yet, no rule fires
+
+
+def test_model_needs_enough_claims(det):
+    _honest_evening(det, n=10)
+    assert det.fit_model() is False
+
+
+def test_model_false_alarms_stay_rare(det):
+    _honest_evening(det)
+    det.fit_model()
+    rng = np.random.default_rng(7)
+    flagged = sum(_honest_claim(det, f"n_{i}", f"n{i}", str(rng.choice(["B", "C", "D"])),
+                                50000 + 60 * i, rng) != [] for i in range(200))
+    assert flagged <= 10            # contamination 2% -> ~4 of 200; at most 5% (measured 1.3% on 30 seeds)
+
+
+def test_model_flags_a_pattern_the_rules_miss(det):
+    _honest_evening(det)
+    assert det.fit_model() is True
+    # a farmer: 4 boosts in an hour, each claimed at 0.6x the walking time (180 s for 300 s):
+    # above the too_fast limit (0.5x = 150 s), so no rule fires, but nobody honest looks like this
+    flags = []
+    for j in range(4):
+        b = f"f{j}"
+        det.add_boost({"id": b, "to_zone": "C", "targets": 20})
+        t0 = 30000 + 900 * j
+        det.check(ev("x_bad", "accept", t0, "A", boost_id=b))
+        flags.append(det.check(ev("x_bad", "claim", t0 + 180, "C", boost_id=b)))
+    assert all("too_fast" not in f for f in flags)
+    assert flags[-1] == ["unusual_pattern"]

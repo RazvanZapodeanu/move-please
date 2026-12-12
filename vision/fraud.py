@@ -11,9 +11,17 @@ claim (no verified visit, no reward) when it returns flags. Rules (docs/playbook
 
 Why rules and not a model first: each flag comes with a reason ops can read and a sponsor
 can audit, and they work from the first claim, with no training data.
+
+On top of the rules, an optional Isolation Forest (fit_model) learns what the evening's claims
+look like (claims per hour, walking pace, time since accept) and flags "unusual_pattern" for
+claims that dodge every rule but still look unlike everyone else, e.g. always arriving at
+0.6x the walking time, just above the too_fast limit. It is meant for review in /ops, not
+for refusing a reward on its own.
 """
 import heapq
 from collections import Counter, defaultdict, deque
+
+import numpy as np
 
 TRAVEL_FACTOR = 0.5       # nobody crosses the site at 2x walking speed, least of all in a crowd
 BURST_WINDOW_S = 60
@@ -22,6 +30,9 @@ BURST_FRAC = 0.2          # big boosts: 20% of the targets in one minute is not 
 FARMING_WINDOW_S = 30 * 60
 FARMING_CYCLES = 3
 LOCATED = {"join", "accept", "decline", "claim", "checkin", "leave"}
+MODEL_MIN_CLAIMS = 50     # do not fit the Isolation Forest on fewer claims than this
+MODEL_CONTAMINATION = 0.02
+PACE_CAP = 5.0            # time-since-accept / walk; 5 = "took much longer than walking", all the same
 
 
 def build_graph(zones):
@@ -68,6 +79,9 @@ class FraudDetector:
         self._last_event_in_zone = {}            # (attendee, zone) -> last event type there
         self._cycles = defaultdict(deque)        # (attendee, zone) -> ts of leave->checkin cycles
         self._flags = defaultdict(Counter)       # attendee -> Counter(flag)
+        self._claims_by_attendee = defaultdict(deque)  # attendee -> ts of claims in the last hour
+        self._claim_rows = []                    # model features of every claim so far
+        self._model = None
 
     # -- inputs --------------------------------------------------------------
     def add_boost(self, boost):
@@ -85,6 +99,20 @@ class FraudDetector:
     def flags(self, attendee_id):
         """All flags raised for one attendee so far, e.g. Counter({'too_fast': 2})."""
         return Counter(self._flags.get(attendee_id, {}))
+
+    def fit_model(self, contamination=MODEL_CONTAMINATION):
+        """Fit the Isolation Forest on the claims seen so far; True if fitted.
+
+        Unsupervised on purpose: we have no labelled fraud, and fraud is rare, so "unlike
+        almost every other claim tonight" is the signal. Call it now and then (say every
+        10 simulated minutes); later claims get "unusual_pattern" when the model isolates them.
+        """
+        if len(self._claim_rows) < MODEL_MIN_CLAIMS:
+            return False
+        from sklearn.ensemble import IsolationForest  # lazy: importing vision.fraud stays light
+        self._model = IsolationForest(n_estimators=200, contamination=contamination,
+                                      random_state=42).fit(np.array(self._claim_rows))
+        return True
 
     # -- the check -----------------------------------------------------------
     def check(self, event):
@@ -108,6 +136,10 @@ class FraudDetector:
                 flags.append("too_fast")
             if boost_id and self._burst(boost_id, ts):
                 flags.append("burst")
+            row = self._claim_features(who, boost_id, ts, zone)
+            self._claim_rows.append(row)
+            if self._model is not None and self._model.predict(np.array([row]))[0] == -1:
+                flags.append("unusual_pattern")
 
         if kind == "checkin" and zone and self._farming(who, ts, zone):
             flags.append("farming")
@@ -152,6 +184,28 @@ class FraudDetector:
             recent.popleft()
         targets = self._boosts.get(boost_id, {}).get("targets", 0)
         return len(recent) > max(BURST_MIN, BURST_FRAC * targets)
+
+    def _claim_features(self, who, boost_id, ts, claim_zone):
+        """[claims by this attendee in the last hour, pace].
+
+        pace = time since accept / walking time to the target (1 = walked straight there);
+        capped at PACE_CAP, and PACE_CAP when there is no accept or no walk to compare with.
+        Only two features on purpose: with "minutes since accept" added (almost the same
+        information as pace), the farmer in the tests was caught on 20/30 seeds instead of 30/30;
+        extra, redundant dimensions dilute the isolation.
+        """
+        recent = self._claims_by_attendee[who]
+        recent.append(ts)
+        while recent and recent[0] <= ts - 3600:
+            recent.popleft()
+        accepted = self._accepts.get((who, boost_id))
+        if not accepted:
+            return [float(len(recent)), PACE_CAP]
+        accept_ts, accept_zone = accepted
+        target = self._boosts.get(boost_id, {}).get("to_zone") or claim_zone
+        walk = self.walk_time(accept_zone, target) if accept_zone and target else None
+        pace = min((ts - accept_ts) / walk, PACE_CAP) if walk else PACE_CAP
+        return [float(len(recent)), float(pace)]
 
     def _farming(self, who, ts, zone):
         if self._last_event_in_zone.get((who, zone)) != "leave":
