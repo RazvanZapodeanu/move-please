@@ -263,3 +263,6 @@ Next (Razvan, dimineata):
 2. Tunelul (cloudflared) NU trebuie repornit. Paginile noi (culori, legenda, butoane) sunt deja in web/out si serverul le citeste de pe disc. Daca totusi repornesti cloudflared, linkul se schimba: actualizeaza-l in README.
 3. Verificare rapida: http://127.0.0.1:8000/ops/ are sus, in dreapta, "Trimite oferta de test" si "Reset"; prin linkul de tunel, /ops nu le are.
 4. Citeste linia "Dev C (Razvan)" din vision/README.md si intrarile Claude Code din AI_USAGE.md (scrise din LOG) si corecteaza ce nu e cum ai lucrat tu.
+
+## Duminica 01:29 (Dev C, integrator: corectura)
+Didn't work: in intrarea de mai sus am scris ca serverul de pe :8000 e cel pornit la 00:29. De fapt Razvan l-a repornit la 00:54, deci ruleaza deja balancer-ul pe incarcarea de acum. Ii lipsesc doar punctele 2 (prioritatea ofertelor demo) si 3 (GET /api/control raspunde acum 405, deci butoanele nu apar). Restul notei ramane: dimineata se reporneste doar uvicorn-ul de pe :8000, nu si tunelul
