@@ -14,8 +14,8 @@ Testele, din radacina repo-ului:
 `vision/tiers.py` e doar NumPy (un test verifica ca nu incarca torch/cv2/lwcc), deci se poate importa in procesul FastAPI.
 
 ```python
-TierEngine(baseline_s=1800, hold_s=120, min_samples=10)
-engine.update(reading: dict) -> tuple[str, dict | None]   # (tier, Alert sau None)
+TierEngine(baseline_s=1800, hold_s=120, min_samples=10, hold_real_s=10)
+engine.update(reading: dict, now_real=None) -> tuple[str, dict | None]   # (tier, Alert sau None)
 engine.tier(zone_id: str) -> str                           # "normal" | "advisory" | "warning" | "critical"
 engine.tiers() -> dict[str, str]                           # toate zonele vazute
 ```
@@ -38,7 +38,8 @@ blocked = TIER_LEVEL[engine.tier(zone_id)] >= TIER_LEVEL["warning"]
 ```
 
 De stiut:
-- `ts` e in secunde de simulare; histerezisul (120 s) si baseline-ul (30 min) sunt in aceleasi unitati. La viteza 60, 2 minute simulate = 2 s reale.
+- `ts` e in secunde de simulare; histerezisul (120 s) si baseline-ul (30 min) sunt in aceleasi unitati. La viteza 60, 2 minute simulate = 2 s reale, asa ca histerezisul are si un minim de **10 s reale**: tier-ul coboara abia dupa 120 s simulate SI 10 s reale fara citiri la nivelul lui, la orice viteza.
+- Timpul real e `time.monotonic()` la fiecare `update`. Serverul nu trebuie sa faca nimic in plus. Cine ruleaza date mai repede decat in realitate (teste, `--fast`) da `now_real` = secunda planificata a citirii.
 - Citirile unei zone trebuie sa vina in ordinea lui `ts` si dintr-o singura sursa (cv sau sim). Daca amestecati sursele pe aceeasi zona, folositi cate un `TierEngine` pe sursa.
 - Nu e thread-safe: apelati-l din handlere `async def` (un singur event loop) sau puneti un lock.
 - `alert["needs_ack"]` e `True` pentru warning si critical; confirmarea vine pe `/api/ack/{alert_id}`.
@@ -131,7 +132,7 @@ La fiecare 2 s: un cadru → LWCC (DM-Count, ShanghaiTech A) da harta de densita
 | k la CUSUM | 1,5 (manualul da 0,5) | o umplere liniara da z ≈ 1,35 fata de mediana pe 30 min, oricat de repede ar urca; cu k = 1,5 umplerea normala a unei scene nu da warning, un salt brusc da |
 | Reguli relative doar de la 2 pers/m² | z, CUSUM si presiunea pornesc la densitatea de planificare in aer liber | sub 2/m² o crestere relativa nu e un risc; altfel ops ar primi alerte la fiecare umplere de la gol |
 | 2 citiri la rand peste prag (z) | z efectiv = min(z acum, z precedent) | un singur cadru zgomotos (p ≈ 1/4000 pentru z ≥ 3,5) nu trebuie sa porneasca circuit breaker-ul; costa 2 s de intarziere |
-| Histerezis | tier = cel mai sever tier brut din ultimele 120 s | fara el, o zona la prag schimba tier-ul la fiecare citire si circuit breaker-ul clipeste |
+| Histerezis | tier = cel mai sever tier brut din ultimele 120 s simulate sau 10 s reale (care e mai lung) | fara el, o zona la prag schimba tier-ul la fiecare citire si circuit breaker-ul clipeste. Minimul real exista pentru ca la viteza 60 cele 120 s simulate sunt 2 s reale. Masurat pe serverul real cu spike-ul de demo: inainte, critical → normal → advisory in 12 s, cu o alerta in plus; acum critical tine 16 s, apoi advisory, fara alerta in plus |
 | Baseline inghetat | in warning/critical nu adaugam citiri in baseline | un val lung ar deveni „normal” si alerta s-ar stinge singura |
 | Pragurile absolute | 3 / 4 / 5 pers/m², fara warm-up | functioneaza si pe prima citire a unei zone; Stockton: peste 4/m² multimea e instabila |
 

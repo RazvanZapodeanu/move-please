@@ -7,8 +7,9 @@ Rules (docs/playbook.md, "Niveluri de alerta"):
   advisory  density >= 3/m2  or robust z >= 2.5
   warning   density >= 4/m2  or robust z >= 3.5 or CUSUM alarm (fast rise)
   critical  density >= 5/m2  or robust z >= 5   or pressure robust z >= 5
-A tier goes up at once and comes down only after 2 minutes below it.
+A tier goes up at once and comes down only after 2 simulated minutes AND 10 real seconds below it.
 """
+import time
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -24,7 +25,9 @@ MAD_TO_SIGMA = 1.4826                 # MAD * 1.4826 ~ sigma for normal data
 
 # --- engine tuning (Dev C owns these; each choice has its reason) ---
 BASELINE_S = 30 * 60        # rolling baseline per zone (playbook: last 30 min)
-HOLD_S = 120.0              # hysteresis: a tier drops only after 2 min below it
+HOLD_S = 120.0              # hysteresis: a tier drops only after 2 min (simulated) below it...
+HOLD_REAL_S = 10.0          # ...and after 10 real seconds: at speed 60 the 2 simulated minutes are
+                            # 2 real seconds, and /ops would flicker between tiers
 MIN_SAMPLES = 10            # warm-up: no z-score until the baseline has 10 readings
 RELATIVE_MIN_DENSITY = 2.0  # z / CUSUM / pressure rules only at >= 2/m2 (outdoor planning density):
                             # below it a relative rise is not a crowd risk, and ops get fewer false alarms
@@ -122,19 +125,28 @@ def raw_tier(density, z, cusum_alarm, pressure_z):
     return TIERS[level], reasons
 
 
-def apply_hysteresis(history, now, hold_s=HOLD_S):
-    """Tier after hysteresis: the most severe raw tier seen in the last hold_s seconds.
+def apply_hysteresis(history, now, hold_s=HOLD_S, now_real=None, hold_real_s=0.0):
+    """Tier after hysteresis: the most severe raw tier still held.
 
-    history: deque of (ts, raw_tier), oldest first, already including the current reading.
-    1. Drop from the left every entry with ts < now - hold_s (mutate the deque: it is the memory).
+    history: deque of (ts, raw_tier, real_time), oldest first, already including the current
+    reading. An entry is held while it is younger than hold_s simulated seconds, or (when
+    now_real is given) younger than hold_real_s real seconds.
+    1. Drop from the left every entry that is no longer held (mutate the deque: it is the memory).
     2. Return the most severe tier left (use TIER_LEVEL), or "normal" if the deque is empty.
-    Effect: a tier goes up immediately and comes down only after hold_s below it.
+    Effect: a tier goes up immediately and comes down only after hold_s simulated seconds AND
+    hold_real_s real seconds below it, so it stays on each level at least that long.
     Why: without it a zone hovering at a threshold flips tier every reading, and the
-    circuit breaker would open and close every 2 seconds.
+    circuit breaker would open and close every 2 seconds. The real-time floor is there because
+    the simulated hold shrinks with the sim speed (2 min at speed 60 = 2 real seconds).
     """
-    while history and history[0][0] < now - hold_s:
+    def expired(entry):
+        if entry[0] >= now - hold_s:
+            return False
+        return now_real is None or entry[2] < now_real - hold_real_s
+
+    while history and expired(history[0]):
         history.popleft()
-    return max((tier for _, tier in history), key=TIER_LEVEL.__getitem__, default="normal")
+    return max((entry[1] for entry in history), key=TIER_LEVEL.__getitem__, default="normal")
 
 
 # ---------------------------------------------------------------------------
@@ -145,7 +157,7 @@ def apply_hysteresis(history, now, hold_s=HOLD_S):
 class _ZoneState:
     density: deque = field(default_factory=deque)   # (ts, value) baseline
     pressure: deque = field(default_factory=deque)  # (ts, value) baseline
-    history: deque = field(default_factory=deque)   # (ts, raw tier) for hysteresis
+    history: deque = field(default_factory=deque)   # (ts, raw tier, real time) for hysteresis
     cusum: float = 0.0
     prev_z: float = 0.0
     prev_pz: float = 0.0
@@ -155,9 +167,11 @@ class _ZoneState:
 class TierEngine:
     """Usage (server/): tier, alert = engine.update(reading); alert is None unless the tier went up."""
 
-    def __init__(self, baseline_s=BASELINE_S, hold_s=HOLD_S, min_samples=MIN_SAMPLES):
+    def __init__(self, baseline_s=BASELINE_S, hold_s=HOLD_S, min_samples=MIN_SAMPLES,
+                 hold_real_s=HOLD_REAL_S):
         self.baseline_s = baseline_s
         self.hold_s = hold_s
+        self.hold_real_s = hold_real_s
         self.min_samples = min_samples
         self._zones = {}
         self._alert_seq = 0
@@ -169,7 +183,11 @@ class TierEngine:
     def tiers(self):
         return {zone_id: zone.tier for zone_id, zone in self._zones.items()}
 
-    def update(self, reading):
+    def update(self, reading, now_real=None):
+        """now_real: real seconds of this reading. Live callers leave it out (time.monotonic());
+        replays (tests, --fast) pass their planned timeline, because no real time passes there."""
+        if now_real is None:
+            now_real = time.monotonic()
         zone_id = reading["zone_id"]
         ts = float(reading["ts"])
         density = float(reading["density"])
@@ -195,8 +213,8 @@ class TierEngine:
         zone.prev_z, zone.prev_pz = z, pz
 
         raw, reasons = raw_tier(density, z_eff, cusum_alarm, pz_eff)
-        zone.history.append((ts, raw))
-        tier = apply_hysteresis(zone.history, ts, self.hold_s)
+        zone.history.append((ts, raw, now_real))
+        tier = apply_hysteresis(zone.history, ts, self.hold_s, now_real, self.hold_real_s)
 
         # Freeze the baseline during warning/critical, so a long wave never becomes "normal".
         if TIER_LEVEL[tier] < TIER_LEVEL["warning"]:

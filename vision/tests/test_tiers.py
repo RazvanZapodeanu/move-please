@@ -150,13 +150,35 @@ def test_hysteresis_empty_is_normal():
     assert apply_hysteresis(deque(), 50.0, 120.0) == "normal"
 
 
+def _history_at_speed_60(until_real):
+    """warning at real 0 s, then normal every 2 real s; 120 simulated s per reading (speed 60)."""
+    h = deque([(0.0, "warning", 0.0)])
+    h.extend((real * 60.0, "normal", float(real)) for real in range(2, until_real + 1, 2))
+    return h
+
+
+def test_hysteresis_holds_10_real_seconds_at_speed_60():
+    # 480 simulated s have passed (4x the 120 s hold), but only 8 real seconds
+    assert apply_hysteresis(_history_at_speed_60(8), 480.0, 120.0, 8.0, 10.0) == "warning"
+
+
+def test_hysteresis_drops_after_10_real_seconds_at_speed_60():
+    assert apply_hysteresis(_history_at_speed_60(12), 720.0, 120.0, 12.0, 10.0) == "normal"
+
+
+def test_hysteresis_without_real_time_is_simulated_time_only():
+    # the old behaviour, kept for callers that pass no real time: 2 real seconds at speed 60
+    assert apply_hysteresis(_history_at_speed_60(4), 240.0, 120.0) == "normal"
+
+
 # ---------------------------------------------------------------- engine (needs all four)
 
-def _run(engine, readings):
-    """Feed readings; return (list of (ts, density, tier), list of alerts)."""
+def _run(engine, readings, speed=1.0):
+    """Feed readings as a replay at `speed` (real time = ts / speed);
+    return (list of (ts, density, tier), list of alerts)."""
     trace, alerts = [], []
     for r in readings:
-        tier, alert = engine.update(r)
+        tier, alert = engine.update(r, now_real=r["ts"] / speed)
         trace.append((r["ts"], r["density"], tier))
         if alert:
             alerts.append(alert)
@@ -256,3 +278,67 @@ def test_engine_zones_are_independent():
         engine.update(rb)
     assert TIER_LEVEL[engine.tier("zone_a")] >= TIER_LEVEL["warning"]
     assert engine.tier("zone_b") == "normal"
+
+
+# ---------------------------------------------------------------- no flicker at any sim speed
+
+def _spike_then_calm(every_sim_s, n_calm_before=20, n_spike=3, n_after=80):
+    """Readings 2 real seconds apart: calm 1.5/m2, a short 4.5/m2 spike, calm again.
+    The spike goes warning (over 4/m2), then critical (z ~ 30 against the calm baseline);
+    n_after = 160 real s, longer than the 120 s hold at speed 1."""
+    d = [1.5] * n_calm_before + [4.5] * n_spike + [1.5] * n_after
+    return [{"zone_id": "stage_main", "ts": i * every_sim_s, "density": x, "pressure": 0.0}
+            for i, x in enumerate(d)], n_calm_before + n_spike - 1
+
+
+def _level_durations(trace, speed):
+    """(tier, real seconds it was held) for every level the trace left by going down."""
+    out, start = [], 0
+    for i in range(1, len(trace)):
+        prev, cur = trace[i - 1][2], trace[i][2]
+        if cur != prev:
+            if TIER_LEVEL[cur] < TIER_LEVEL[prev]:
+                out.append((prev, (trace[i][0] - trace[start][0]) / speed))
+            start = i
+    return out
+
+
+@pytest.mark.parametrize("speed", [1, 10, 60, 120])
+def test_engine_every_level_lasts_at_least_10_real_seconds(speed):
+    readings, last_spike = _spike_then_calm(every_sim_s=2 * speed)
+    trace, _ = _run(TierEngine(), readings, speed=speed)
+    drops = _level_durations(trace, speed)
+    assert drops, "the tier should come down once the spike is over"
+    for tier, held in drops:
+        assert held >= 10.0, (tier, held)
+
+
+def test_engine_at_speed_60_releases_after_10_real_seconds():
+    readings, last_spike = _spike_then_calm(every_sim_s=120)
+    trace, _ = _run(TierEngine(), readings, speed=60)
+    tier = {i: t for i, (_, _, t) in enumerate(trace)}
+    assert tier[last_spike] == "critical"
+    assert tier[last_spike + 5] == "critical"  # 10 real s later: held (the old engine dropped it after 4)
+    assert tier[last_spike + 6] == "normal"    # 12 real s later: released
+
+
+def test_engine_at_speed_1_keeps_the_2_minute_hold():
+    readings, last_spike = _spike_then_calm(every_sim_s=2)
+    trace, _ = _run(TierEngine(), readings, speed=1)
+    tier = {i: t for i, (_, _, t) in enumerate(trace)}
+    assert tier[last_spike + 60] == "critical"  # 120 s later: the simulated hold is the longer one
+    assert tier[last_spike + 61] == "normal"    # 122 s later
+
+
+def test_engine_near_a_threshold_does_not_flicker_at_speed_60():
+    # density hovering around 4/m2: warning, advisory, advisory, warning, ... every 2 real seconds
+    d = [4.2, 3.8, 3.8] * 10
+    readings = [{"zone_id": "stage_main", "ts": i * 120, "density": x, "pressure": 0.0}
+                for i, x in enumerate(d)]
+    trace, alerts = _run(TierEngine(), readings, speed=60)
+    assert {tier for _, _, tier in trace} == {"warning"}
+    assert len(alerts) == 1
+    # the same data with only the simulated hold: the tier flips and ops get an alert per flip
+    trace_old, alerts_old = _run(TierEngine(hold_real_s=0.0), readings, speed=60)
+    flips = sum(a[2] != b[2] for a, b in zip(trace_old, trace_old[1:]))
+    assert flips >= 5 and len(alerts_old) >= 3

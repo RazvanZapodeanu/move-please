@@ -184,7 +184,7 @@ def main(argv=None, sensor=None):
         reading = make_reading(cam["zone_id"], clock.ts(elapsed), density, speed_var=m["speed_var"],
                                count=count, source="cv", confidence=cam.get("confidence", 0.8))
         status = sink.send(reading)
-        tier, alert = engine.update(reading)
+        tier, alert = engine.update(reading, now_real=elapsed)  # planned timeline, also with --fast
         last = reading
 
         line = (f"[{elapsed:5.0f} s] {cam['zone_id']}: {m['count_in_view']:.0f} in cadru, "

@@ -80,7 +80,7 @@ def main(argv=None):
             reading = make_reading(zone, ts, series[zone][i], speed_var=args.speed_var,
                                    area_m2=args.area, source=args.source)
             sink.send(reading)
-            tier, alert = engine.update(reading)
+            tier, alert = engine.update(reading, now_real=elapsed)  # planned timeline, also with --fast
             if alert:
                 print(f"[{elapsed:5.0f} s] {zone}: {alert['tier'].upper()} ({alert['reason']})", flush=True)
             if TIER_LEVEL[tier] >= TIER_LEVEL["warning"] and zone not in first_warning:
