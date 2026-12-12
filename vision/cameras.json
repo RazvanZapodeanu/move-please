@@ -1,0 +1,17 @@
+{
+  "cam_square": {
+    "video": "../../crowd_vids/15544657_2562_1440_50fps.mp4",
+    "zone_id": "exit_e1",
+    "zone_area_m2": null,
+    "model": "DM-Count",
+    "weights": "SHA",
+    "long_side": 640,
+    "confidence": 0.8,
+    "polygon": [[0.025, 0.989], [0.875, 0.989], [0.875, 0.733], [0.75, 0.667], [0.725, 0.444],
+                [0.675, 0.244], [0.5, 0.2], [0.375, 0.311], [0.287, 0.389], [0.05, 0.444],
+                [0.013, 0.667]],
+    "ground_img": [[0.168, 0.972], [0.832, 0.972], [0.666, 0.208], [0.334, 0.208]],
+    "ground_m": [[0, 0], [13, 0], [13, 16], [0, 16]],
+    "note": "Piata vazuta de sus, 74 s. Calibrare aproximativa: fara puncte masurate pe sol; scara estimata din latimea umerilor (~0,45 m = ~57 px jos, ~35 px sus la 2562 px), deci un trapez de ~13 x 16 m. Poligonul exclude cladirile si templul. zone_id e provizoriu pana exista shared/scenarios/saturday.json; zone_area_m2 null = count raportat e cel din cadru."
+  }
+}

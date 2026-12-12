@@ -5,7 +5,8 @@ Transforma semnale (sintetice, video) in `SensorReading` (contract #3), da nivel
 Testele, din radacina repo-ului:
 
 ```
-..\.venv\Scripts\python.exe -m pytest vision/ -q -m "not slow"
+..\.venv\Scripts\python.exe -m pytest vision/ -q -m "not slow"   # ~10 s, fara model
+..\.venv\Scripts\python.exe -m pytest vision/ -q -m slow         # ~40 s: LWCC pe crowd.jpg si pe clip
 ```
 
 ## Pentru server (Dev D): tiers
@@ -81,6 +82,31 @@ Flag-uri posibile: `impossible_travel`, `too_fast`, `burst`, `duplicate`, `farmi
 - `source` e `cv` implicit, pentru ca tine locul modulului CV; `--source sim` daca vreti altfel
 
 Din cod: `make_reading(...)`, `validate_reading(r) -> list[str]`, `SensorSink(url).send(r) -> "posted" | "file"` in `vision/sensor_out.py`.
+
+## CV pe video
+
+```
+..\.venv\Scripts\python.exe -m vision.run --camera cam_square
+..\.venv\Scripts\python.exe -m vision.run --camera cam_square --dry-run --inject-spike-at 30 --show
+```
+
+La fiecare 2 s: un cadru → LWCC (DM-Count, ShanghaiTech A) da harta de densitate → suma in poligonul zonei = oameni in zona → impartit la aria reala a poligonului (prin omografie) = pers/m². Cadrul de peste 0,2 s → flux optic Farneback → viteze pe sol (m/s) → varianta locala a vitezelor → presiunea Helbing = densitate × varianta. Rezultatul pleaca drept `SensorReading` (source `cv`), la fel ca la `fake_sensor`.
+
+- **Camere** in `vision/cameras.json`, cu puncte normalizate (0..1), deci merg la orice rezolutie. Pentru o camera noua: `python -m vision.calibrate --video ...`, dai click pe poligon si apoi pe 4 puncte de sol, iar dimensiunile lor in metri le pui in `ground_m`.
+- **`cam_square`** (piata vazuta de sus, 74 s, in bucla) e clipul de test. Calibrarea e **aproximativa**: nu avem puncte masurate pe sol, asa ca scara e estimata din latimea umerilor. Densitatile sunt orientative (1,6-2,1 pers/m² pe clip), dar o crestere se vede corect.
+- **Masurat pe laptopul de demo:** ~1,1 s pe citire (0,6 s modelul la 640 px, ~0,45 s decodarea video), deci intervalul de 2 s are rezerva. Pe clip, fara spike: 40 de citiri, toate `normal`. Cu `--inject-spike-at 30` (×2,5 in 60 s): advisory la +4 s, warning la +8 s (CUSUM), critical la +12 s.
+- **Confidentialitate:** cadrele stau doar in memorie; nu se salveaza nimic, nu exista detectie de fete, nimeni nu e identificat. Din proces ies doar numere.
+- `zone_id` din `cameras.json` (`exit_e1`) e provizoriu, pana exista `shared/scenarios/saturday.json`. Cu `zone_area_m2` setat, `count` = densitate × aria zonei; cu `null`, e numarul de oameni din cadru.
+- Weights-urile LWCC se descarca la prima rulare in `<drive>:\.lwcc\weights` (un bug din lwcc le pune la radacina drive-ului).
+
+| CV | Alegerea | De ce / alternativa |
+|---|---|---|
+| Numarare | harta de densitate (LWCC: DM-Count SHA, rezerva CSRNet SHB) | in multimi dense oamenii se suprapun si un detector (YOLO, RF-DETR) ii rateaza; harta de densitate e antrenata exact pe asta, iar suma ei pe zona da numarul |
+| Pixeli → metri | omografie din 4 puncte de sol | un singur factor px/m greseste de 2× intre marginea apropiata si cea departata a unei imagini oblice |
+| Miscare | flux optic Farneback (OpenCV), dens, pe imagine gri de 480 px | o viteza pentru fiecare pixel, fara sa urmarim persoane (nimeni nu e identificat); tracking-ul ar cere un detector care cedeaza tocmai in multimi dense |
+| Varianta vitezelor | abaterea fata de media LOCALA (Gauss), mediata pe zona | o procesiune care merge unitar are varianta mica; oameni impinsi in directii diferite au varianta mare, chiar la aceeasi densitate |
+| Cadre pentru flux | la 0,2 s distanta | la 50-60 fps doua cadre consecutive aproape nu difera |
+| Spike demo | `--inject-spike-at S --spike-factor 2.5 --spike-ramp 60` | rampa de 60 s arata escaladarea completa (advisory → warning → critical); cu 20 s sare direct la critical |
 
 ## Cum decide (si de ce asa)
 

@@ -25,3 +25,9 @@ Done: vision/sensor_out.py (make_reading, validate_reading, SensorSink: POST la 
 Decided: fake_sensor trimite source "cv" (tine locul CV-ului); un server mort e reincercat la 10 s, nu la fiecare citire
 Didn't work: pe Windows o conexiune refuzata la localhost nu pica instant; fara backoff, fiecare citire pierdea timp pe GET /api/state
 Next: Dev D: pentru integrarea de la 14:00 rulati "..\.venv\Scripts\python.exe -m vision.fake_sensor --spike stage_main@60" (detalii in vision/README.md). Dev C: CV pe clipuri
+
+## Sambata 11:18 (Dev C)
+Done: CV pe video - vision/cv/ (counter: LWCC DM-Count pe cadre din memorie; geometry: omografie, aria zonei in m2; flow: Farneback, varianta vitezelor, presiune Helbing), vision/run.py (citire la 2 s, --inject-spike-at), vision/calibrate.py, vision/cameras.json (cam_square = piata vazuta de sus, 74 s); 89 de teste trec (3 lente cu modelul real)
+Decided: 640 px pentru model (~1,1 s/citire cu decodarea, rezerva fata de 2 s); varianta vitezelor fata de media LOCALA (o procesiune unitara nu e turbulenta); rampa implicita a spike-ului de demo 60 s, ca escaladarea sa fie vizibila (advisory +4 s, warning +8 s, critical +12 s)
+Didn't work: rampa de 20 s sarea direct la critical in 4 s (zgomotul CV e mic); o prima rulare a mers cu 3,3 s/citire din cauza unei incarcari externe, cele urmatoare cu 1,1 s
+Next: calibrarea cam_square e aproximativa (scara din latimea umerilor); zone_id "exit_e1" e provizoriu pana face Dev A shared/scenarios/saturday.json; criteriul 6 cap-coada cand Dev D are /api/sensor
