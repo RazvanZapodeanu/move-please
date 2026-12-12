@@ -30,6 +30,12 @@ class AttendeePool:
     opted_in: np.ndarray
     age_bands: np.ndarray
     notification_times: dict[int, list[int]]
+    # Optional, per pool position: how many notifications so far and the time of the last one.
+    # When given they must match notification_times; select_targets then checks rule 3 with NumPy
+    # instead of a Python loop over every agent (the loop took ~30 ms a call: too slow to step the
+    # evening live). Same result either way.
+    notified_count: np.ndarray | None = None
+    last_notified: np.ndarray | None = None
 
 
 _TIER_RANK = {"normal": 0, "advisory": 1, "warning": 2, "critical": 3}
@@ -77,24 +83,25 @@ def select_targets(pool: AttendeePool, source_zone: str, now_s: int, count: int,
                    rng: np.random.Generator, *, alcohol_reward: bool = False,
                    personalized: bool = False) -> np.ndarray:
     """Return eligible opted-in IDs while enforcing per-evening notification limits."""
-    allowed = []
-    for idx in np.flatnonzero(pool.zones == source_zone):
-        # Check opt-in explicitly before consulting history or reward eligibility.
-        if not bool(pool.opted_in[idx]):
-            continue
-        aid = int(pool.ids[idx])
-        previous_timestamps = pool.notification_times.get(aid, [])
-        if len(previous_timestamps) >= 3:
-            continue
-        if any((now_s - timestamp) < 1800 for timestamp in previous_timestamps):
-            continue
-        if alcohol_reward and pool.age_bands[idx] != "18+":
-            continue
-        if personalized and pool.age_bands[idx] == "<16":
-            continue
-        allowed.append(idx)
-    if not allowed or count <= 0:
+    candidates = np.flatnonzero(pool.zones == source_zone)
+    # Check opt-in explicitly before consulting history or reward eligibility.
+    ok = np.asarray(pool.opted_in, dtype=bool)[candidates]
+    if pool.notified_count is not None:
+        sent = pool.notified_count[candidates]
+        ok &= (sent < 3) & ((sent == 0) | (now_s - pool.last_notified[candidates] >= 1800))
+    else:
+        for i, idx in enumerate(candidates):
+            if ok[i]:
+                previous_timestamps = pool.notification_times.get(int(pool.ids[idx]), [])
+                ok[i] = len(previous_timestamps) < 3 and not any(
+                    (now_s - timestamp) < 1800 for timestamp in previous_timestamps)
+    if alcohol_reward:
+        ok &= pool.age_bands[candidates] == "18+"
+    if personalized:
+        ok &= pool.age_bands[candidates] != "<16"
+    allowed = candidates[ok]
+    if not allowed.size or count <= 0:
         return np.asarray([], dtype=pool.ids.dtype)
-    order = rng.permutation(np.asarray(allowed, dtype=int))[:count]
+    order = rng.permutation(allowed.astype(int))[:count]
     # The caller records a timestamp only when it actually sends the notification.
     return pool.ids[order]

@@ -78,59 +78,95 @@ def _tier(density: float) -> str:
     return "normal"
 
 
-def simulate(minutes: int | None = None, *, scenario: str = "saturday", balancer: bool = True,
-             seed: int | None = None, forecast: bool = True) -> list[State]:
-    """forecast=False: the balancer reacts to the load now, not to the 15-minute forecast
-    (the behavior before the forecast; kept for comparison and tests)."""
-    scenario_data = load_scenario(scenario)
-    effective_seed = int(scenario_data.get("seed", SEED) if seed is None else seed)
-    dt_s = int(scenario_data.get("dt_s", STEP_S))
-    duration_s = int(scenario_data.get("duration_s", 3600)) if minutes is None else int(minutes) * 60
-    people_per_agent = int(scenario_data.get("people_per_agent", PEOPLE_PER_AGENT))
-    zones = _zones_from_scenario(scenario_data)
-    rng = np.random.default_rng(effective_seed)
-    # One zone index per agent; all crowd operations below use NumPy masks/counts.
-    # Start with a busy main stage and several cold alternatives for safe balancing.
-    initial_people = np.asarray([int(scenario_data["initial_counts"][zone.id]) for zone in zones])
-    if np.any(initial_people % people_per_agent):
-        raise ValueError("initial_counts must be multiples of people_per_agent")
-    initial_agents = initial_people // people_per_agent
-    agent_count = int(initial_agents.sum())
-    expected_agents = int(scenario_data.get("agents", agent_count))
-    if agent_count != expected_agents:
-        raise ValueError(f"scenario initial_counts represent {agent_count} agents, expected {expected_agents}")
-    assignment = np.repeat(np.arange(len(zones)), initial_agents)
-    rng.shuffle(assignment)
-    target_zone = assignment.copy()
-    opted_in = rng.random(agent_count) < 0.40
-    age_bands = rng.choice(np.asarray(["<16", "16-17", "18+"]), size=agent_count,
-                           p=[0.08, 0.12, 0.80])
-    notification_times: dict[int, list[int]] = {}
-    states: list[State] = []
-    peak_density = 0.0
-    moved_total = 0
-    steps = max(1, duration_s // dt_s)
-    zone_index = {zone.id: i for i, zone in enumerate(zones)}
-    hot_active = False
-    forecaster = LoadForecast(dt_s)
-    for step in range(steps + 1):
-        t = step * dt_s
+_TIER_RANK = {"normal": 0, "advisory": 1, "warning": 2, "critical": 3}
+
+
+class Evening:
+    """One festival evening, one step (dt_s) at a time; step() returns the State at that step.
+
+    simulate() runs it from start to end. server/ steps it live, at its tick, and passes the
+    sensors' tiers (a camera that sees a crowd): the balancer then takes each zone at the worse of
+    its own density tier and the sensors' tier, so no boost is planned to or through a zone the
+    camera has in warning (rule 1). Without sensor tiers the steps are exactly simulate()'s (same
+    seed, same random draws).
+
+    forecast=False: the balancer reacts to the load now, not to the 15-minute forecast (the
+    behavior before the forecast; kept for comparison and tests).
+    """
+
+    def __init__(self, minutes: int | None = None, *, scenario: str = "saturday", balancer: bool = True,
+                 seed: int | None = None, forecast: bool = True):
+        scenario_data = load_scenario(scenario)
+        self.scenario_data = scenario_data
+        self.seed = int(scenario_data.get("seed", SEED) if seed is None else seed)
+        self.dt_s = int(scenario_data.get("dt_s", STEP_S))
+        duration_s = int(scenario_data.get("duration_s", 3600)) if minutes is None else int(minutes) * 60
+        self.people_per_agent = int(scenario_data.get("people_per_agent", PEOPLE_PER_AGENT))
+        self.zones = zones = _zones_from_scenario(scenario_data)
+        self.balancer, self.forecast = balancer, forecast
+        self.rng = rng = np.random.default_rng(self.seed)
+        # One zone index per agent; all crowd operations below use NumPy masks/counts.
+        # Start with a busy main stage and several cold alternatives for safe balancing.
+        initial_people = np.asarray([int(scenario_data["initial_counts"][zone.id]) for zone in zones])
+        if np.any(initial_people % self.people_per_agent):
+            raise ValueError("initial_counts must be multiples of people_per_agent")
+        initial_agents = initial_people // self.people_per_agent
+        self.agent_count = agent_count = int(initial_agents.sum())
+        expected_agents = int(scenario_data.get("agents", agent_count))
+        if agent_count != expected_agents:
+            raise ValueError(f"scenario initial_counts represent {agent_count} agents, expected {expected_agents}")
+        self.assignment = np.repeat(np.arange(len(zones)), initial_agents)
+        rng.shuffle(self.assignment)
+        self.target_zone = self.assignment.copy()
+        self.opted_in = rng.random(agent_count) < 0.40
+        self.age_bands = rng.choice(np.asarray(["<16", "16-17", "18+"]), size=agent_count,
+                                    p=[0.08, 0.12, 0.80])
+        self.notification_times: dict[int, list[int]] = {}
+        # The same history as arrays (agent id = position), so select_targets checks rule 3 fast.
+        self.notified_count = np.zeros(agent_count, dtype=int)
+        self.last_notified = np.zeros(agent_count, dtype=int)
+        self.peak_density = 0.0
+        self.moved_total = 0
+        self.steps = max(1, duration_s // self.dt_s)
+        self.step_no = 0
+        self.zone_index = {zone.id: i for i, zone in enumerate(zones)}
+        self.zone_ids = np.asarray([z.id for z in zones], dtype=object)
+        self.areas = np.asarray([z.area_m2 for z in zones])
+        self.capacities = np.asarray([z.capacity_plan for z in zones])
+        self.hot_active = False
+        self.forecaster = LoadForecast(self.dt_s)
+
+    @property
+    def done(self) -> bool:
+        return self.step_no > self.steps
+
+    def step(self, sensor_tiers: dict | None = None) -> State:
+        """The State at t = step_no * dt_s, then the scenario's events move the crowd for the next
+        step. sensor_tiers: zone_id -> tier from the sensors, for the balancer (rule 1)."""
+        if self.done:
+            raise ValueError("the evening is over")
+        zones, rng, people_per_agent = self.zones, self.rng, self.people_per_agent
+        assignment, target_zone = self.assignment, self.target_zone
+        step, t = self.step_no, self.step_no * self.dt_s
         counts_agents = np.bincount(assignment, minlength=len(zones))
         people = counts_agents * people_per_agent
-        density = people / np.asarray([z.area_m2 for z in zones])
-        loads = people / np.asarray([z.capacity_plan for z in zones])
-        peak_density = max(peak_density, float(density.max()))
-        load_15m = forecaster.update(loads)
+        density = people / self.areas
+        loads = people / self.capacities
+        self.peak_density = max(self.peak_density, float(density.max()))
+        load_15m = self.forecaster.update(loads)
         # The balancer starts on the 15-minute forecast, never below the load now: a zone already
         # over 0.85 still counts as hot even when its forecast is falling.
-        trigger = np.maximum(loads, load_15m) if forecast else loads
+        trigger = np.maximum(loads, load_15m) if self.forecast else loads
         boosts = []
         hot = int(np.argmax(trigger))
-        hot_active = trigger[hot] > 0.85 or (hot_active and trigger[hot] > 0.75)
-        if balancer and hot_active:
+        self.hot_active = trigger[hot] > 0.85 or (self.hot_active and trigger[hot] > 0.75)
+        if self.balancer and self.hot_active:
             cold_idx = np.flatnonzero((loads < 0.5) & (np.arange(len(zones)) != hot))
             cold = {zones[i].id: max(1, int((0.5 - loads[i]) * zones[i].capacity_plan)) for i in cold_idx}
             zone_ids = {z.id: _tier(float(density[i])) for i, z in enumerate(zones)}
+            for zone_id, tier in (sensor_tiers or {}).items():
+                if zone_id in zone_ids and _TIER_RANK.get(tier, 3) > _TIER_RANK[zone_ids[zone_id]]:
+                    zone_ids[zone_id] = tier  # the camera sees what the simulated density does not
             routes = {zones[i].id: [zones[hot].id, zones[i].id] for i in cold_idx}
             # Rebalancing is allowed only when it has multiple cool destinations.
             request = BoostRequest(zones[hot].id, int(people[hot]), float(trigger[hot]), cold, zone_ids, routes)
@@ -140,20 +176,24 @@ def simulate(minutes: int | None = None, *, scenario: str = "saturday", balancer
             proposed = plan_boosts(request, requested_people)
             if proposed:
                 attendee_pool = AttendeePool(
-                    ids=np.arange(agent_count),
-                    zones=np.asarray([z.id for z in zones], dtype=object)[assignment],
-                    opted_in=opted_in,
-                    age_bands=age_bands,
-                    notification_times=notification_times,
+                    ids=np.arange(self.agent_count),
+                    zones=self.zone_ids[assignment],
+                    opted_in=self.opted_in,
+                    age_bands=self.age_bands,
+                    notification_times=self.notification_times,
+                    notified_count=self.notified_count,
+                    last_notified=self.last_notified,
                 )
                 for boost in proposed:
-                    dest = next(i for i, z in enumerate(zones) if z.id == boost.to_zone)
+                    dest = self.zone_index[boost.to_zone]
                     target_count = min(int(np.ceil(boost.targets / people_per_agent)),
                                        int(counts_agents[hot] * 0.20))
                     target_ids = select_targets(attendee_pool, zones[hot].id, t, target_count,
                                                 rng, personalized=False)
                     for attendee_id in target_ids:
-                        notification_times.setdefault(int(attendee_id), []).append(t)
+                        self.notification_times.setdefault(int(attendee_id), []).append(t)
+                    self.notified_count[target_ids] += 1
+                    self.last_notified[target_ids] = t
                     # A deterministic seeded response model turns notifications into
                     # movement; declined offers remain in the source zone.
                     accepted = target_ids[rng.random(len(target_ids)) < 0.45]
@@ -166,31 +206,41 @@ def simulate(minutes: int | None = None, *, scenario: str = "saturday", balancer
                                        "expires_t": t + 900, "targets": int(len(target_ids) * people_per_agent),
                                        "max_claims": int(boost.targets), "claimed": int(len(accepted) * people_per_agent),
                                        "status": "active", "reason": "Optional nearby visit"})
-                    moved_total += len(accepted) * people_per_agent
+                    self.moved_total += len(accepted) * people_per_agent
         zones_state = [{"id": z.id, "count": int(people[i]), "density": round(float(density[i]), 4),
                         "load": round(float(loads[i]), 4), "wait_s": 0, "tier": _tier(float(density[i])),
-                        "trend": round(float(forecaster.trend_per_min[i]), 4), "pressure": 0.0,
+                        "trend": round(float(self.forecaster.trend_per_min[i]), 4), "pressure": 0.0,
                         "load_15m": round(float(load_15m[i]), 4)} for i, z in enumerate(zones)]
         minute_of_day = 18 * 60 + t // 60
         clock = f"{minute_of_day // 60 % 24:02d}:{minute_of_day % 60:02d}"
-        states.append(State(t, clock, effective_seed, 60, zones_state, boosts, [], {
-            "peak_density": round(peak_density, 4), "minutes_over_4": 0, "avg_wait_bar_s": 0,
-            "exit_rate_ppm": 0, "moved_total": moved_total, "reward_cost_lei": moved_total,
-            "sponsor_visits": moved_total, "accept_rate": 0.12,
-        }))
-        if step == steps:
-            break
-        # Scenario events are deterministic demand transfers shared by both runs.
-        for event in scenario_data.get("schedule", []):
+        state = State(t, clock, self.seed, 60, zones_state, boosts, [], {
+            "peak_density": round(self.peak_density, 4), "minutes_over_4": 0, "avg_wait_bar_s": 0,
+            "exit_rate_ppm": 0, "moved_total": self.moved_total, "reward_cost_lei": self.moved_total,
+            "sponsor_visits": self.moved_total, "accept_rate": 0.12,
+        })
+        if step < self.steps:
+            self._events(t)
+        self.step_no += 1
+        return state
+
+    def _events(self, t: int) -> None:
+        """Scenario events are deterministic demand transfers shared by both runs."""
+        for event in self.scenario_data.get("schedule", []):
             if event.get("type") != "transfer_surge" or not (event["start_s"] <= t < event["end_s"]):
                 continue
-            destination = zone_index[event["target_zone"]]
-            source_pool = np.flatnonzero(assignment != destination)
+            destination = self.zone_index[event["target_zone"]]
+            source_pool = np.flatnonzero(self.assignment != destination)
             n = min(int(event["agents_per_step"]), len(source_pool))
-            arrivals = rng.choice(source_pool, size=n, replace=False)
-            assignment[arrivals] = destination
-            target_zone[arrivals] = destination
-    return states
+            arrivals = self.rng.choice(source_pool, size=n, replace=False)
+            self.assignment[arrivals] = destination
+            self.target_zone[arrivals] = destination
+
+
+def simulate(minutes: int | None = None, *, scenario: str = "saturday", balancer: bool = True,
+             seed: int | None = None, forecast: bool = True) -> list[State]:
+    """The whole evening at once (see Evening)."""
+    evening = Evening(minutes, scenario=scenario, balancer=balancer, seed=seed, forecast=forecast)
+    return [evening.step() for _ in range(evening.steps + 1)]
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -5,6 +5,7 @@ The real evening is computed once (about 20 s) and then cached in server/.cache/
 first run of these tests on a machine is slow; the unit tests use a tiny hand-made run.
 """
 import asyncio
+import json
 import re
 import time
 
@@ -299,6 +300,90 @@ def test_hub_starts_the_evening_again_and_phones_keep_rule_3():
     assert hub.phones.attendees["a_1"].offers["b_85_1"] == 870 - hub.evening.loop_t
     asyncio.run(hub.tick())
     assert hub.evening.t == STEP_T
+
+
+# ------------------------------------------------------------------ rule 1 end to end (docs/REVIEW.md, problem 1)
+
+class FakeSocket:
+    def __init__(self):
+        self.sent = []
+
+    async def send_text(self, text):
+        self.sent.append(json.loads(text))
+
+
+def offers_to(socket, zone_id):
+    return [m["boost"]["id"] for m in socket.sent if m["type"] == "boost" and m["boost"]["to_zone"] == zone_id]
+
+
+def test_live_evening_without_sensors_is_the_precomputed_run(run):
+    from sim.run import Evening
+    ev = SimEvening(ZONES, run, live=Evening())
+    while ev.t < 2400:
+        ev.step()
+    n = 2400 // 10 + 1
+    assert ev.steps[:n] == run["steps"][:n]
+    assert ev.boosts == [b for b in run["boosts"] if b["starts_t"] <= 2400]
+
+
+def test_the_live_balancer_plans_nothing_to_a_zone_the_camera_has_in_warning(run):
+    from sim.run import Evening
+    ev = SimEvening(ZONES, run, live=Evening())
+    while ev.t < 3000:
+        ev.step({"stage_east": "warning"})
+    targets = {b["to_zone"] for b in ev.boosts}
+    assert ev.boosts and "stage_east" not in targets           # it balances, around stage_east
+    assert "stage_east" in {b["to_zone"] for b in run["boosts"] if b["starts_t"] <= 3000}  # without the camera it would
+
+
+def test_after_the_demo_loop_no_boost_goes_to_the_zone_the_camera_has_in_warning(run):
+    """The review's case: camera warning on stage_east, the demo loop, then the balancer's first
+    boosts (t = 650 on, stage_east among their targets without the camera). Before, the loop
+    cleared the tier and 1 -> 5 boosts to stage_east showed up for ~7 s."""
+    hub = server.main.Hub(source="sim", balancer=True, loop=True)
+    hub.phones.join({"attendee_id": "a_1", "age_band": "18+", "opt_in": True, "zone_id": None}, 0)
+    phone = hub.phones.sockets["a_1"] = FakeSocket()
+    assert hub.on_reading(dict(SENSOR, zone_id="stage_east", ts=4000)) == "warning"
+    [alert] = hub.alerts
+    hub.evening.t = hub.evening.loop_t
+
+    async def evening():
+        await hub.tick()                                     # the loop: t back to 0
+        assert hub.evening.t == 0 and hub.evening_no == 2
+        assert hub.tiers["stage_east"] == "warning"          # the camera's tier stays
+        assert hub.alerts == [alert] and alert["needs_ack"]  # and so does its alert
+        # a reading stamped just before the loop, then the camera going on from t = 0
+        hub.on_reading(dict(SENSOR, zone_id="stage_east", ts=hub.evening.loop_t - 10))
+        hub.on_reading(dict(SENSOR, zone_id="stage_east", ts=0))
+        shown = set()
+        while hub.evening.t < 1800:
+            await hub.tick()
+            shown |= {b["to_zone"] for b in hub.state["boosts"]}
+            assert hub.state["zones"][IDS.index("stage_east")]["tier"] == "warning"
+        return shown
+
+    shown = asyncio.run(evening())
+    assert "stage_east" not in shown and "stage_east" not in {b["to_zone"] for b in hub.evening.boosts}
+    assert offers_to(phone, "stage_east") == []
+    assert {"food_court_a", "sponsor_lounge"} & shown       # the balancer works around it
+    assert phone.sent and any(m["type"] == "boost" for m in phone.sent)
+
+
+def test_an_offer_is_checked_again_when_it_is_sent():
+    """A reading puts the target in warning between plan() and the send: the offer stays home
+    and does not use up one of the phone's 3 offers (rule 3)."""
+    hub = server.main.Hub(source="mock", balancer=False, loop=False)
+    hub.phones.join({"attendee_id": "a_1", "age_band": "18+", "opt_in": True, "zone_id": None}, 0)
+    phone = hub.phones.sockets["a_1"] = FakeSocket()
+    bid = hub.phones.create_test_boost(hub.evening.t, hub.tiers_now())[0]["id"]
+    base = hub.base_state()
+    messages = [m for aid, m in hub.phones.plan(base) if aid == "a_1"]
+    hub.state = hub.phones.overlay(base)
+    assert [m["boost"]["id"] for m in messages if m["type"] == "boost"] == [bid]
+    hub.on_reading(dict(SENSOR, zone_id="food_court_a", ts=hub.evening.t))   # food_court_a: warning
+    asyncio.run(hub._send_phone("a_1", messages))
+    assert offers_to(phone, "food_court_a") == []
+    assert bid not in hub.phones.attendees["a_1"].offers and hub.phones.offered[bid] == 0
 
 
 def test_no_loop_when_switched_off():

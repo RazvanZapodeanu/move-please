@@ -183,6 +183,15 @@ class TierEngine:
     def tiers(self):
         return {zone_id: zone.tier for zone_id, zone in self._zones.items()}
 
+    def shift(self, dt):
+        """Move every stored time by dt seconds. server/'s demo loop sets its clock back to 0 and
+        calls shift(-length): the tiers, baselines and hysteresis carry on across the loop (a zone
+        in warning stays in warning), and the next readings, stamped from t = 0, come after them."""
+        for zone in self._zones.values():
+            zone.density = deque((ts + dt, v) for ts, v in zone.density)
+            zone.pressure = deque((ts + dt, v) for ts, v in zone.pressure)
+            zone.history = deque((ts + dt, raw, real) for ts, raw, real in zone.history)
+
     def update(self, reading, now_real=None):
         """now_real: real seconds of this reading. Live callers leave it out (time.monotonic());
         replays (tests, --fast) pass their planned timeline, because no real time passes there."""

@@ -25,9 +25,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from server.evening import REPO, TICK_S, load_zones, worst_tier
+from server.evening import REPO, STEP_T, TICK_S, load_zones, worst_tier
 from server.mock_state import MockEvening
-from server.phones import Phones
+from server.phones import Phones, blocked
 from server.sim_evening import SimEvening, load_run
 from vision.fraud import fit_isolation_forest
 from vision.tiers import TIER_LEVEL, TierEngine
@@ -141,6 +141,7 @@ class Hub:
         self.dashboards = set()  # open /ws/dashboard sockets
         self.phones = Phones(self.zones)
         self.refit_task = None   # the anti-fraud model being refit in a thread, if any
+        self.last_loop_len = None  # t of the last demo loop, for sensor readings stamped before it
         self.state = self.build_state()
 
     def refit_fraud(self):
@@ -175,7 +176,9 @@ class Hub:
 
     def new_evening(self):
         if self.sim_run is not None:
-            return SimEvening(self.zones, self.sim_run, self.evening_no, self.baseline)
+            from sim.run import Evening  # the sim loaded already (evening_source), so this works
+            return SimEvening(self.zones, self.sim_run, self.evening_no, self.baseline,
+                              live=Evening(balancer=self.balancer))
         return MockEvening(self.zones)
 
     def tiers_now(self):
@@ -214,24 +217,38 @@ class Hub:
 
     def new_loop(self):
         """Demo loop (MP_LOOP): the evening starts again by itself once it stops moving, so the
-        demo never freezes. Unlike reset, the phones keep their rule-3 history (phones.new_loop)."""
+        demo never freezes. Unlike reset, the phones keep their rule-3 history (phones.new_loop),
+        and the sensors' tiers and alerts stay: the camera looks at a real place, which does not
+        empty because the simulated evening starts again (rule 1). The engines' clocks move back
+        by the loop's length, so the readings stamped from t = 0 come after the old ones."""
         length = self.evening.t
-        self._restart_evening()
+        self.evening_no += 1
+        self.evening = self.new_evening()
+        for engine in self.engines.values():
+            engine.shift(-length)
+        self.last_loop_len = length
         self.phones.new_loop(length)
-        log.info("demo loop: evening %d starts again from t = 0 (was at t = %d)", self.evening_no, length)
+        log.info("demo loop: evening %d starts again from t = 0 (was at t = %d); sensor tiers kept: %s",
+                 self.evening_no, length, {z: t for z, t in self.tiers.items() if t != "normal"} or "none")
 
     def _restart_evening(self):
+        """Reset (an operator starting the demo over): a new evening, and the sensors start
+        from zero too. A camera that still sees a crowd above 4/m2 sets warning again on its next
+        reading."""
         self.evening_no += 1
-        self.evening = self.new_evening()  # the sim is not computed again: same run, from t = 0
-        # Tiers and alerts go too: with t back at 0, the old engines would see time run backwards.
-        # A camera that still sees a crowd above 4/m2 sets warning again on its next reading.
+        self.evening = self.new_evening()
         self.engines.clear()
         self.tiers.clear()
         self.alerts.clear()
+        self.last_loop_len = None
 
     def on_reading(self, reading):
         """POST /api/sensor, as in vision/README.md: TierEngine -> zone tier + Alert."""
         engine = self.engines.setdefault(reading["source"], TierEngine())
+        if self.last_loop_len and reading["ts"] > self.evening.t + 4 * STEP_T:
+            # Stamped before the demo loop (the sensor read State.t just before it): in the
+            # engines' clock, moved back with the loop, that moment is ts - the loop's length.
+            reading = dict(reading, ts=reading["ts"] - self.last_loop_len)
         tier, alert = engine.update(reading)
         zone_id = reading["zone_id"]
         self.tiers[zone_id] = max((e.tier(zone_id) for e in self.engines.values()),
@@ -246,9 +263,16 @@ class Hub:
         if self.loop and self.evening.loop_t is not None and self.evening.t >= self.evening.loop_t:
             self.new_loop()  # this tick sends t = 0
         else:
-            self.evening.step()
+            self.evening.step(dict(self.tiers))  # the sim's balancer sees the sensors' tiers
         # The sim's balancer: its boosts go to the phones when they start (rules 1-5 in phones.py).
+        # Rule 1 again at the start: a boost to a zone in warning is not handed to anyone (it could
+        # only come from a run replayed as is; the live sim already avoids such zones).
+        tiers = self.tiers_now()
         for boost in self.evening.new_boosts():
+            if blocked(tiers, boost["to_zone"]):
+                log.info("rule 1: balancer boost %s to %s not handed out (%s)", boost["id"],
+                         boost["to_zone"], tiers[boost["to_zone"]])
+                continue
             self.phones.add_phone_boost(boost)
         base = self.base_state()
         to_phones = {}  # attendee_id -> messages, sent in order on that phone's socket
@@ -271,6 +295,15 @@ class Hub:
     async def _send_phone(self, attendee_id, messages):
         ws = self.phones.sockets.get(attendee_id)
         for message in messages:
+            if message["type"] == "boost":
+                # Rule 1 at the moment of sending: a reading may have come in since plan(), and the
+                # sends before this one gave it time to (each send awaits).
+                bid = message["boost"]["id"]
+                if not self.phones.still_safe(attendee_id, bid, self.tiers_now()):
+                    self.phones.withdraw(attendee_id, bid)
+                    log.info("rule 1: offer %s to %s not sent, its target or the walk there is in "
+                             "warning now", bid, attendee_id)
+                    continue
             if ws is None or not await send_or_fail(ws, json.dumps(message)):
                 if ws is not None and self.phones.sockets.get(attendee_id) is ws:
                     del self.phones.sockets[attendee_id]

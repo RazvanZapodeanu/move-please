@@ -1,11 +1,13 @@
 """The evening from Dev A's simulation (sim/), played by the server at 2 Hz.
 
-sim.run.simulate() computes a whole evening in one call (31,000 agents, 3,241 steps of 10 s:
-about 20 s with the balancer on the demo laptop, under 1 s without). The server calls it once,
-keeps the States in memory and plays them at SPEED: one tick = STEP_T simulated seconds, so
-the 9 h evening lasts 9 real minutes. The result is cached in server/.cache/ (not in git) under
-a hash of sim/*.py and the scenario file: a restart takes under a second, and any change to the
-sim or to the scenario computes it again.
+The server steps the sim live (sim.run.Evening): one tick = STEP_T simulated seconds = 3 steps
+of 10 s, at SPEED, so the 9 h evening lasts 9 real minutes. Each step gets the sensors' tiers,
+so the balancer never plans a boost to or through a zone a camera has in warning (rule 1).
+Without sensor input the steps are exactly those of sim.run.simulate() (seed 42).
+
+sim.run.simulate() is also run once per balancer switch (~5 s with the balancer, ~1 s without)
+and cached in server/.cache/ (not in git) under a hash of sim/*.py and the scenario file: the run
+without the balancer gives peak_density_without, and the run with it the demo loop's point.
 
 What the server adds (the sim knows nothing about sensors or phones):
 - tier: the most severe of the sim's own density tier and the sensors' tier (vision.tiers)
@@ -19,9 +21,10 @@ What the server adds (the sim knows nothing about sensors or phones):
   t), for the with/without comparison on /ops. peak_density = the highest zone-average density
   (people in the zone / its area_m2) seen so far in any zone
 
-Known limit: the evening is computed before it is played, so a sensor tier does not change where
-the sim's crowd goes. Rule 1 still holds for what the server sends: a boost towards a zone in
-warning disappears from the State and from the phones.
+Rule 1 is checked three times: by the sim's balancer (with the sensors' tiers), when a boost
+starts (server.main, Hub.tick: a boost to a zone in warning is not handed to anyone) and when an
+offer is sent to a phone (Hub._send_phone). A boost already running whose target goes to warning
+disappears from the State and from the phones.
 """
 import hashlib
 import json
@@ -99,18 +102,29 @@ def activity_end(run):
 
 
 class SimEvening:
-    """Same interface as MockEvening: step(), state(tiers, alerts), new_boosts(), zones, t."""
+    """Same interface as MockEvening: step(tiers), state(tiers, alerts), new_boosts(), zones, t.
+
+    Two ways to get the steps:
+    - live (what the server does): a sim.run.Evening computes each 10 s step when the tick gets
+      there, with the sensors' tiers, so the balancer itself never plans a boost to or through a
+      zone a camera has in warning (rule 1). Without sensor tiers the steps are exactly the
+      precomputed run's (same seed), so the numbers stay those of `python -m sim.run`.
+    - replay: the steps of `run` as they are (tests with hand-made runs).
+    """
 
     source = "sim"
 
-    def __init__(self, zones, run, evening_no=1, baseline=None):
-        """loop_t: with the demo loop on (server.main, MP_LOOP), the evening starts again at this t:
+    def __init__(self, zones, run, evening_no=1, baseline=None, live=None):
+        """run: the evening computed beforehand (load_run). Replayed as is, or with live (a fresh
+        sim.run.Evening) only the reference for loop_t and for the zones' order.
+        loop_t: with the demo loop on (server.main, MP_LOOP), the evening starts again at this t:
         LOOP_HOLD_S after its last change (a zone's count, or a boost's end), at most at its end."""
         sim_ids = [z["id"] for z in run["steps"][0]["zones"]]
         if sim_ids != [z["id"] for z in zones]:
             raise ValueError(f"sim zones {sim_ids} differ from the scenario's")
         self.zones = zones
         self.run = run
+        self.live = live
         self.baseline = baseline  # the run without the balancer, or None if it could not be loaded
         self.dt = run["dt_s"]
         self.end_t = run["steps"][-1]["t"]
@@ -119,19 +133,42 @@ class SimEvening:
         # new one (as for the test boosts, b_test_NN).
         self.suffix = "" if evening_no == 1 else f"_r{evening_no}"
         self.t = 0
+        self._tiers = {}  # the sensors' tiers last given to step(), for the live balancer
         self._next_boost = 0
         # Reward spend so far: running sum of claimed x value_lei, by boost start time.
-        self._starts = [b["starts_t"] for b in run["boosts"]]
-        self._spent = [0]
-        for b in run["boosts"]:
-            self._spent.append(self._spent[-1] + b["claimed"] * b["reward"]["value_lei"])
+        self._starts, self._spent = [], [0]
+        if live is None:
+            self.steps, self.boosts = run["steps"], run["boosts"]
+            for b in self.boosts:
+                self._account(b)
+        else:
+            self.steps, self.boosts = [], []
+            self._compute_to(0, {})
 
-    def step(self):
+    def _account(self, boost):
+        self._starts.append(boost["starts_t"])
+        self._spent.append(self._spent[-1] + boost["claimed"] * boost["reward"]["value_lei"])
+
+    def _compute_to(self, t, tiers):
+        """Live: compute the steps up to t, giving the balancer the sensors' tiers."""
+        while not self.live.done and (len(self.steps) - 1) * self.dt < t:
+            state = self.live.step(sensor_tiers=tiers)
+            self.steps.append({"t": state.t, "zones": state.zones, "metrics": state.metrics})
+            for b in state.boosts:
+                self.boosts.append(b)
+                self._account(b)
+
+    def step(self, tiers=None):
         self.t = min(self.t + STEP_T, self.end_t)  # the evening stops at its last State
+        self._tiers = dict(tiers or {})
+        if self.live is not None:
+            self._compute_to(self.t, self._tiers)
 
     def new_boosts(self):
         """The balancer's boosts that started since the last call and are still running."""
-        out, boosts = [], self.run["boosts"]
+        if self.live is not None:
+            self._compute_to(self.t, self._tiers)  # t may have been moved by hand (tests)
+        out, boosts = [], self.boosts
         while self._next_boost < len(boosts) and boosts[self._next_boost]["starts_t"] <= self.t:
             b = boosts[self._next_boost]
             self._next_boost += 1
@@ -145,8 +182,10 @@ class SimEvening:
     def state(self, tiers=None, alerts=None):
         """State (contract #2) at self.t. tiers: zone_id -> tier from the sensors (vision.tiers)."""
         tiers = tiers or {}
+        if self.live is not None:
+            self._compute_to(self.t, self._tiers)  # t may have been moved by hand (tests)
         i = self.t // self.dt
-        step = self.run["steps"][min(i, len(self.run["steps"]) - 1)]
+        step = self.steps[min(i, len(self.steps) - 1)]
         zones = [dict(z, tier=worst_tier(z["tier"], tiers.get(z["id"], "normal"))) for z in step["zones"]]
         without = None
         if self.baseline is not None:

@@ -292,6 +292,22 @@ class Phones:
         path = self.routes.get((att.zone_id, boost["to_zone"]))
         return path is not None and not any(blocked(tiers or {}, z) for z in path[:-1])
 
+    def still_safe(self, attendee_id, boost_id, tiers):
+        """Rule 1 at the moment an offer is sent: its target, and the walk there, below warning."""
+        att, b = self.attendees.get(attendee_id), self.boosts.get(boost_id)
+        if att is None or b is None or blocked(tiers, b["to_zone"]):
+            return False
+        if att.zone_id is None:
+            return True
+        path = self.routes.get((att.zone_id, b["to_zone"]))
+        return path is not None and not any(blocked(tiers, z) for z in path[:-1])
+
+    def withdraw(self, attendee_id, boost_id):
+        """An offer that was not sent after all: it does not count for rules 2 and 3."""
+        att = self.attendees.get(attendee_id)
+        if att is not None and att.offers.pop(boost_id, None) is not None:
+            self.offered[boost_id] -= 1
+
     def plan(self, state):
         """Messages for this tick: [(attendee_id, message)]. Records the offers it makes."""
         messages, self.pending = self.pending, []

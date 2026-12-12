@@ -342,3 +342,32 @@ def test_engine_near_a_threshold_does_not_flicker_at_speed_60():
     trace_old, alerts_old = _run(TierEngine(hold_real_s=0.0), readings, speed=60)
     flips = sum(a[2] != b[2] for a, b in zip(trace_old, trace_old[1:]))
     assert flips >= 5 and len(alerts_old) >= 3
+
+
+# ---------------------------------------------------------------- shift (server/'s demo loop)
+
+def _reading(ts, density):
+    return {"zone_id": "z", "ts": ts, "density": density, "pressure": 0.0}
+
+
+def test_shift_keeps_tier_baseline_and_hysteresis_across_a_clock_set_back():
+    """The demo loop sets the evening's clock back by its length: shift(-length) moves the
+    engine's stored times, so the engine goes on exactly as if the clock had not jumped (a zone
+    in warning stays in warning; no "time running backwards")."""
+    shifted, plain = TierEngine(), TierEngine()
+    for i in range(20):
+        for engine in (shifted, plain):
+            engine.update(_reading(1000 + 30 * i, 1.5), now_real=float(i))
+    for engine in (shifted, plain):
+        assert engine.update(_reading(1600, 4.5), now_real=20.0)[0] == "warning"
+    length = 1630
+    shifted.shift(-length)
+    assert shifted._zones["z"].history[-1][0] == 1600 - length and len(shifted._zones["z"].density) == 20
+    assert shifted.tier("z") == "warning"
+    # the camera goes on: from t = 0 on the shifted clock, from t = 1630 on the plain one
+    for k, density in enumerate([4.5, 3.5, 3.5, 1.5, 1.5, 1.5]):
+        a = shifted.update(_reading(30 * k, density), now_real=21.0 + k)
+        b = plain.update(_reading(length + 30 * k, density), now_real=21.0 + k)
+        assert a[0] == b[0] and (a[1] is None) == (b[1] is None)
+        if a[1]:
+            assert a[1]["ts"] == b[1]["ts"] - length

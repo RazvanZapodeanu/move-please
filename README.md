@@ -18,7 +18,7 @@ Load balancer de multime, in timp real, pentru festivaluri (Hackstage 2026). Can
 - **Simularea, fara si cu balancer.** O seara de festival fictiva (6 zone, 155.000 de oameni, seed 42) ruleaza de doua ori. Pe `/ops`, varful de densitate e **2,71 oameni/m² fara balancer** si **2,25 cu balancer (−17%)**, exact cifrele pe care le da `python -m sim.run`. Metrica e cea mai mare densitate medie de zona (oameni / suprafata zonei) atinsa pana in acel moment. Tot acolo, la finalul serii: **20.485 de vizite (simulate)** si **102.425 lei** cost al recompenselor (5 lei pe vizita). Harta se actualizeaza de 2 ori pe secunda. Fiecare zona arata si prognoza („in 15 min: X%”). Un click pe zona (pe harta sau in lista) deschide detaliile ei: oameni, densitate, incarcarea acum si peste 15 minute, tendinta, rolul pentru balancer, boost-urile care pleaca si care vin, alertele.
 - **Oferte pe telefon, din QR.** Pagina `/p` cere grupa de varsta si un „Da” explicit, apoi primeste ofertele pe WebSocket (sunet, flash, ecran aprins). Acceptul si confirmarea vizitei trec prin anti-frauda: drumul pe jos (pentru `too_fast` si `impossible_travel`), duplicate, rafale si intrari-iesiri repetate (farming). Peste reguli, un Isolation Forest marcheaza vizitele care nu seamana cu cele cinstite (vezi „AI/ML in produs”). Codul de confirmare se roteste la 30 s.
 - **Reguli de siguranta, verificate de server la fiecare oferta:**
-  - nimeni nu e trimis spre sau printr-o zona in warning (circuit breaker);
+  - nimeni nu e trimis spre sau printr-o zona in warning (circuit breaker), verificat de trei ori: de balancer, care vede tier-ul camerei; cand porneste boost-ul; cand pleaca oferta spre telefon;
   - un boost atinge cel mult 20% din oamenii unei zone;
   - maxim 3 oferte pe seara, la cel putin 30 de minute simulate distanta (30 s reale in demo, la viteza 60x), doar cu opt-in;
   - nimic cu alcool sub 18 ani si nicio oferta tintita sub 16 ani;
@@ -57,7 +57,7 @@ AI-ul ruleaza in produs, nu a fost folosit doar la scrierea codului. Mai jos e d
 | sponsorii, festivalul si recompensele (toate fictive) | numaratoarea din video pe un clip real (Pexels); in demo, citirile inregistrate din el sunt redate catre server si schimba tier-ul zonei East Stage |
 
 **Limite cunoscute:**
-- **Tier-ul camerei** blocheaza ofertele, dar nu schimba multimea simulata, pentru ca seara e calculata dinainte.
+- **Camera schimba doar tier-ul zonei.** Balancer-ul ocoleste zona, dar densitatea afisata ramane cea simulata.
 - **Seara se misca** doar in primele ~72 s; apoi reia singura de la 18:00 (bucla de demo).
 - **Mod demo** (implicit): fiecare telefon primeste oferte de test automate (prima la ~15 s, apoi la ~60 s), cu aceleasi reguli.
 

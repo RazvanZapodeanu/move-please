@@ -80,7 +80,8 @@ class MockEvening:
         self.forecast = LoadForecast(STEP_T)  # the same 15-minute forecast as the sim (sim/forecast.py)
         self.zone_states = self._zone_states()
 
-    def step(self):
+    def step(self, tiers=None):
+        """tiers (the sensors'): unused, the mock's curves do not react to them."""
         self.t += STEP_T
         self.zone_states = self._zone_states()
 
