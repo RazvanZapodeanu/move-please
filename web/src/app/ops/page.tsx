@@ -10,6 +10,17 @@ const tierStyle = {
   warning: { color: "#ff9866", label: "Warning", icon: "◆" },
   critical: { color: "#ff657a", label: "Critical", icon: "✦" },
 };
+// Zone color on the map = load now (people / capacity). The bands follow the balancer's own
+// thresholds (sim/run.py): under 50% a zone can take people, over 85% it is a source; over 100% it
+// is past its capacity. The safety tier (density + camera) is a separate label: a zone can be at
+// 108% and still "normal" (density under 3/m2), or at 60% and "warning" (the camera).
+const loadBands = [
+  { color: "#79e5b3", label: "< 50%" },
+  { color: "#f4c95d", label: "50–85%" },
+  { color: "#ff9866", label: "85–100%" },
+  { color: "#ff657a", label: "≥ 100%" },
+];
+const loadColor = (load: number) => loadBands[load >= 1 ? 3 : load > 0.85 ? 2 : load >= 0.5 ? 1 : 0].color;
 const fmt = (n: number) => new Intl.NumberFormat("en-US").format(n);
 const pct = (load: number) => `${Math.round(load * 100)}%`;
 // 15-minute forecast from the engine (sim/forecast.py: EWMA + trend); absent on old servers
@@ -87,26 +98,35 @@ export default function OpsPage() {
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4"><div><div className="eyebrow">SATURDAY · LIVE CROWD MAP</div><h1 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">Good evening, operations.</h1><p className="mt-2 text-sm text-slate-400">Seed {state.seed} · {state.clock} · simulation running at {state.speed}×</p></div><div className="flex items-center gap-2 rounded-full border border-slate-700 px-3 py-2 text-xs"><span className={`h-2 w-2 rounded-full ${connected ? "bg-emerald-400" : "bg-amber-400"}`} />{connected ? "Live · WebSocket" : "Mock state · awaiting WebSocket"}</div></div>
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(350px,.8fr)]">
         <section className="panel overflow-hidden p-4 md:p-6"><div className="flex items-center justify-between"><div><div className="eyebrow">ZONE LOAD · {state.zones.length} ZONES</div><p className="mt-1 text-xs text-slate-400">Tap a zone to see its details</p></div><span className="rounded-full border border-slate-700 px-3 py-1 text-[10px] text-slate-400">MAP VIEW</span></div>
-          <div className="mt-4 overflow-x-auto"><svg viewBox="0 0 500 430" role="img" aria-label="Festival map colored by zone alert tier" className="min-w-[530px] w-full rounded-xl bg-[#0b0e14]">
+          <div className="mt-4 overflow-x-auto"><svg viewBox="0 0 500 430" role="img" aria-label="Festival map: zone color by load now, alert tier as a label" className="min-w-[530px] w-full rounded-xl bg-[#0b0e14]">
             <path d="M18 178 H482 M25 307 H470 M265 16 V412" stroke="#252b38" strokeDasharray="5 8" strokeWidth="2" />
             {polygons.map(([id, meta]) => {
               const zone = state.zones.find((item) => item.id === id); if (!zone) return null;
-              const status = tierStyle[zone.tier]; const points = meta.polygon.map(([x, y]) => `${x},${y}`).join(" ");
+              const status = tierStyle[zone.tier]; const color = loadColor(zone.load);
+              const points = meta.polygon.map(([x, y]) => `${x},${y}`).join(" ");
+              const tierText = `${status.icon} ${status.label.toUpperCase()}`; const pillW = tierText.length * 5.4 + 14;
               const cx = meta.polygon.reduce((s, p) => s + p[0], 0) / meta.polygon.length;
               const cy = meta.polygon.reduce((s, p) => s + p[1], 0) / meta.polygon.length;
+              const pillY = Math.max(cy - 33, Math.min(...meta.polygon.map(([, y]) => y)) + 5); // inside short zones too
               const isSelected = id === selected;
               return <g key={id} role="button" tabIndex={0} aria-pressed={isSelected} aria-label={`${meta.name}: details`} className="cursor-pointer outline-none"
                 onClick={() => toggle(id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(id); } }}>
-                <polygon points={points} fill={status.color} fillOpacity={.13 + Math.min(zone.load, 1) * .2 + (isSelected ? .12 : 0)} stroke={isSelected ? "#ffffff" : status.color} strokeWidth={isSelected ? 3 : 2} />
-                <text x={cx} y={cy - 18} textAnchor="middle" fill={status.color} fontSize="12">{meta.type === "stage" ? "♫" : meta.type === "food" ? "✣" : meta.type === "bar" ? "◒" : meta.type === "sponsor" ? "✧" : "☼"}</text>
-                <text x={cx} y={cy + 1} textAnchor="middle" fill="#f3f5f8" fontSize="11" fontWeight="600">{meta.name}</text>
-                <text x={cx} y={cy + 17} textAnchor="middle" fill={status.color} fontSize="10">{pct(zone.load)} · {zone.density.toFixed(2)}/m²</text>
+                <polygon points={points} fill={color} fillOpacity={.13 + Math.min(zone.load, 1) * .2 + (isSelected ? .12 : 0)} stroke={isSelected ? "#ffffff" : color} strokeWidth={isSelected ? 3 : 2} />
+                <g aria-label={`tier ${status.label}`}>
+                  <rect x={cx - pillW / 2} y={pillY} width={pillW} height={15} rx={7.5} fill="#0b0e14" fillOpacity={.85} stroke={status.color} strokeOpacity={zone.tier === "normal" ? .45 : 1} />
+                  <text x={cx} y={pillY + 10.5} textAnchor="middle" fill={status.color} fillOpacity={zone.tier === "normal" ? .75 : 1} fontSize="8.5" fontWeight="600" letterSpacing=".5">{tierText}</text>
+                </g>
+                <text x={cx} y={cy + 1} textAnchor="middle" fill="#f3f5f8" fontSize="11" fontWeight="600">{meta.type === "stage" ? "♫" : meta.type === "food" ? "✣" : meta.type === "bar" ? "◒" : meta.type === "sponsor" ? "✧" : "☼"} {meta.name}</text>
+                <text x={cx} y={cy + 17} textAnchor="middle" fill={color} fontSize="10">{pct(zone.load)} · {zone.density.toFixed(2)}/m²</text>
                 {ahead(zone) && <text x={cx} y={cy + 31} textAnchor="middle" fill="#9aa6b8" fontSize="9">{ahead(zone)}</text>}
               </g>;
             })}
             <text x="24" y="414" fill="#657084" fontSize="9">N ↑ · Festival grounds · illustrative layout</text>
           </svg></div>
-          <div className="mt-4 flex flex-wrap gap-3">{Object.entries(tierStyle).map(([tier, item]) => <div key={tier} className="flex items-center gap-2 text-xs text-slate-300"><span style={{ color: item.color }}>{item.icon}</span>{item.label}</div>)}</div>
+          <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-300">
+            <div className="flex flex-wrap items-center gap-3"><span className="text-[10px] uppercase tracking-wider text-slate-500">Zone color · load now</span>{loadBands.map((band) => <span key={band.label} className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: band.color }} />{band.label}</span>)}</div>
+            <div className="flex flex-wrap items-center gap-3"><span className="text-[10px] uppercase tracking-wider text-slate-500">Label · alert tier</span>{Object.entries(tierStyle).map(([tier, item]) => <span key={tier} className="flex items-center gap-1.5"><span style={{ color: item.color }}>{item.icon}</span>{item.label}</span>)}</div>
+          </div>
         </section>
         <aside className="flex flex-col gap-5">{selectedZone && <ZoneDetails zone={selectedZone} state={state} onClose={() => setSelected(null)} />}<div className="panel p-5"><div className="eyebrow">THE EVENING · BALANCER IMPACT</div><h2 className="mt-1 text-lg font-semibold">Same crowd. Smarter flow.</h2><p className="mt-1 text-xs text-slate-500">Paired scenario · seed {state.seed}</p>
           <div className="mt-5 grid grid-cols-2 gap-3">
@@ -116,7 +136,7 @@ export default function OpsPage() {
           <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-800 pt-4"><div><div className="eyebrow">Vizite (simulate)</div><div className="mt-1 text-xl font-semibold">{fmt(state.metrics.sponsor_visits)}</div></div><div><div className="eyebrow">REWARD SPEND</div><div className="mt-1 text-xl font-semibold">{fmt(state.metrics.reward_cost_lei)} lei</div></div></div>
         </div>
         {promotions.length > 0 && <div className="panel p-5"><div className="eyebrow">ACTIVE BOOSTS</div><div className="mt-3 space-y-3">{promotions.map((promotion) => <div key={promotion.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3"><div className="flex items-center justify-between gap-2"><div className="text-sm font-semibold">{promotion.reward.label}</div><span className="rounded-full bg-emerald-950 px-2 py-1 text-[9px] text-emerald-300">ACTIVE</span></div><div className="mt-1 text-xs text-slate-400">{promotion.sponsor_name} → {zoneMeta[promotion.to_zone]?.name ?? promotion.to_zone}</div><div className="mt-2 text-[10px] text-slate-500">{promotion.from_zones.map((id) => zoneMeta[id]?.name ?? id).join(", ")} · {Math.round(promotion.target_fraction * 100)}% target{promotion.min_age === 18 ? " · 18+ ONLY" : ""}</div></div>)}</div></div>}
-        <div className="panel p-5"><div className="flex items-center justify-between"><div className="eyebrow">ZONE SNAPSHOT</div><span className="text-[10px] text-slate-500">updates at 2 Hz</span></div><div className="mt-3 divide-y divide-slate-800">{state.zones.map((zone) => { const status = tierStyle[zone.tier]; const name = zoneMeta[zone.id]?.name ?? zone.id; return <button type="button" key={zone.id} onClick={() => toggle(zone.id)} aria-pressed={zone.id === selected} className={`flex w-full items-center justify-between py-3 text-left hover:bg-slate-800/40 ${zone.id === selected ? "bg-slate-800/50" : ""}`}><div><div className="text-sm font-medium">{name}</div><div className="mt-1 text-xs text-slate-500">{fmt(zone.count)} people · wait {Math.round(zone.wait_s / 60)}m</div></div><div className="text-right"><div className="text-sm font-semibold tabular-nums">{pct(zone.load)}</div>{ahead(zone) && <div className="text-[10px] tabular-nums text-slate-500">{ahead(zone)}</div>}<div className="mt-1 text-[10px]" style={{ color: status.color }}>{status.icon} {status.label}</div></div></button>; })}</div></div>
+        <div className="panel p-5"><div className="flex items-center justify-between"><div className="eyebrow">ZONE SNAPSHOT</div><span className="text-[10px] text-slate-500">updates at 2 Hz</span></div><div className="mt-3 divide-y divide-slate-800">{state.zones.map((zone) => { const status = tierStyle[zone.tier]; const name = zoneMeta[zone.id]?.name ?? zone.id; return <button type="button" key={zone.id} onClick={() => toggle(zone.id)} aria-pressed={zone.id === selected} className={`flex w-full items-center justify-between py-3 text-left hover:bg-slate-800/40 ${zone.id === selected ? "bg-slate-800/50" : ""}`}><div><div className="text-sm font-medium">{name}</div><div className="mt-1 text-xs text-slate-500">{fmt(zone.count)} people · wait {Math.round(zone.wait_s / 60)}m</div></div><div className="text-right"><div className="text-sm font-semibold tabular-nums" style={{ color: loadColor(zone.load) }}>{pct(zone.load)}</div>{ahead(zone) && <div className="text-[10px] tabular-nums text-slate-500">{ahead(zone)}</div>}<div className="mt-1 text-[10px]" style={{ color: status.color }}>{status.icon} {status.label}</div></div></button>; })}</div></div>
         </aside>
       </div>
       <footer className="mx-auto mt-6 flex max-w-[1480px] justify-between text-[10px] text-slate-600"><span>Fictional demo data · Safety tiers from engine</span><span>MOVE, PLEASE! · seed {state.seed}</span></footer>
