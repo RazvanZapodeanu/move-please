@@ -5,8 +5,8 @@ Transforma semnale (sintetice, video) in `SensorReading` (contract #3), da nivel
 Testele, din radacina repo-ului:
 
 ```
-..\.venv\Scripts\python.exe -m pytest vision/ -q -m "not slow"   # ~10 s, fara model
-..\.venv\Scripts\python.exe -m pytest vision/ -q -m slow         # ~40 s: LWCC pe crowd.jpg si pe clip
+..\.venv\Scripts\python.exe -m pytest vision/ -q -m "not slow"   # ~15 s, fara model
+..\.venv\Scripts\python.exe -m pytest vision/ -q -m slow         # ~70 s: LWCC pe crowd.jpg si pe clip
 ```
 
 ## Pentru server (Dev D): tiers
@@ -83,6 +83,18 @@ Flag-uri posibile: `impossible_travel`, `too_fast`, `burst`, `duplicate`, `farmi
 - `source` e `cv` implicit, pentru ca tine locul modulului CV; `--source sim` daca vreti altfel
 
 Din cod: `make_reading(...)`, `validate_reading(r) -> list[str]`, `SensorSink(url).send(r) -> "posted" | "file"` in `vision/sensor_out.py`.
+
+## Repetitie de integrare (criteriul 6, fara serverul real)
+
+`vision/tests/test_integration.py` porneste un server-stub pe HTTP care face exact ce cere snippet-ul de la „Pentru server (Dev D): tiers”: `POST /api/sensor` → `TierEngine.update` → tier + Alert, iar `GET /api/state` → `{"t": ...}`. `fake_sensor` si `vision.run` (pe clipul real, testul lent) trimit citirile prin HTTP, ca spre FastAPI. Testul verifica:
+- toate citirile ajung la server si niciuna nu cade in fisier;
+- `ts` vine din `State.t`;
+- alerta warning apare **la server** in ≤ 30 s de la spike, cu cheile din contractul #6;
+- zona calma ramane `normal`.
+
+Daca testele astea trec si serverul real nu, problema e in lipitura, nu in `vision/`.
+
+Cand serverul raspunde **4xx** (de exemplu modelul pydantic nu se potriveste cu contractul), citirea merge in fisier, motivul apare pe stderr (`[sensor] server refused the reading: 422 ...`), iar urmatoarea citire e trimisa normal. Doar un server cazut sau un 5xx e reincercat abia dupa 10 s.
 
 ## CV pe video
 

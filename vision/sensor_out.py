@@ -5,6 +5,7 @@ the reading goes to stdout and to a JSON Lines file instead (one reading per lin
 file can be appended to and replayed later).
 """
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -68,8 +69,9 @@ def validate_reading(r):
 class SensorSink:
     """send(reading) -> "posted" | "file".
 
-    url=None never posts (dry run). After a failed POST the server is not retried for
-    retry_s seconds, so a dead server costs one timeout, not one per reading.
+    url=None never posts (dry run). When the server is down (or answers 5xx) it is not retried
+    for retry_s seconds, so a dead server costs one timeout, not one per reading. A 4xx means
+    the server is up but refused that one reading: it goes to the file, the reason to stderr.
     """
 
     def __init__(self, url=DEFAULT_URL, out_path=DEFAULT_OUT, timeout=1.0, retry_s=10.0, echo=True):
@@ -81,6 +83,7 @@ class SensorSink:
         self._skip_until = 0.0
         self.posted = 0
         self.written = 0
+        self.refused = 0      # 4xx answers (also counted in written)
 
     def send(self, reading):
         errors = validate_reading(reading)
@@ -92,9 +95,18 @@ class SensorSink:
                 if resp.ok:
                     self.posted += 1
                     return "posted"
+                if resp.status_code < 500:
+                    # 4xx: the server is up but refused this reading (e.g. its model does not
+                    # match the contract). Keep the reading, say why, and do NOT back off:
+                    # the next readings may be fine.
+                    self.refused += 1
+                    print(f"[sensor] server refused the reading: {resp.status_code} {resp.text[:300]}",
+                          file=sys.stderr, flush=True)
+                    self._fallback(reading)
+                    return "file"
             except requests.RequestException:
                 pass
-            self._skip_until = time.monotonic() + self.retry_s
+            self._skip_until = time.monotonic() + self.retry_s   # down or 5xx: wait before retrying
         self._fallback(reading)
         return "file"
 

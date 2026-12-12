@@ -37,3 +37,9 @@ Done: Isolation Forest optional peste regulile anti-frauda (FraudDetector.fit_mo
 Decided: doar 2 feature-uri (claim-uri in ultima ora, ritm = timp de la accept / timp de mers), contaminare 2%; "unusual_pattern" e doar pentru review in /ops, nu refuza singur recompensa
 Didn't work: cu un al 3-lea feature ("minute de la accept", aproape acelasi lucru ca ritmul) si cu date cinstite prea uniforme, fraudulosul de test era prins pe 2-20 din 30 de seed-uri; acum 30/30, cu 1,3% alarme false
 Next: Dev D: exemplul din vision/README.md separa flag-urile care refuza claim-ul de "unusual_pattern"
+
+## Sambata 11:45 (Dev C)
+Done: repetitie de integrare pentru criteriul 6 fara serverul real: vision/tests/test_integration.py porneste un server-stub HTTP care face exact snippet-ul din vision/README.md (POST /api/sensor -> TierEngine, GET /api/state -> t); fake_sensor si CV-ul pe clip trimit prin HTTP, iar warning-ul apare la server in <= 30 s; 95 de teste trec (4 lente)
+Decided: SensorSink: un 4xx de la server (ex. model pydantic diferit de contract) nu mai opreste trimiterea 10 s; citirea refuzata merge in fisier, motivul pe stderr, urmatoarea pleaca normal. Doar server cazut sau 5xx = pauza de 10 s
+Didn't work: inainte de fix, o singura citire refuzata (422) trimitea si urmatoarele ~5 citiri bune in fisier, ca la un server mort
+Next: Dev D: la integrare, daca apare "[sensor] server refused the reading: 422" in consola senzorului, modelul /api/sensor nu se potriveste cu contractul #3. Dev C: blocat pe saturday.json (zone_id, zone_area_m2 pentru cam_square) si pe /api/sensor pentru criteriul 6 cap-coada
