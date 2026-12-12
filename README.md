@@ -3,11 +3,11 @@
 Load balancer de multime, in timp real, pentru festivaluri (Hackstage 2026). Cand o zona se umple, sistemul trimite oferte optionale (o recompensa intr-o zona mai libera) unei parti mici din public, direct pe telefon, dintr-un QR, fara aplicatie. Siguranta are prioritate: o camera masoara densitatea, iar nicio oferta nu trimite oameni spre o zona aglomerata.
 
 <p>
-  <img src="docs/img/ops.png" alt="/ops: harta zonelor si varful de densitate fara si cu balancer" width="620">
+  <img src="docs/img/ops.png" alt="/ops: harta zonelor cu prognoza la 15 minute, detaliile Main Stage si varful de densitate fara si cu balancer" width="620">
   <img src="docs/img/phone.png" alt="/p pe telefon: o oferta optionala" width="200">
 </p>
 
-*Stanga: `/ops`, ecranul de operatiuni. Dreapta: `/p` pe un telefon, cu o oferta primita singura. Ambele sunt capturi din serverul care ruleaza demo-ul.*
+*Stanga: `/ops`, ecranul de operatiuni, cu detaliile Main Stage deschise (click pe zona). Dreapta: `/p` pe un telefon, cu o oferta primita singura. Ambele sunt capturi din serverul care ruleaza demo-ul.*
 
 **Problema.** La Beach, Please! 2026, in ziua a treia, au fost 155.000 de participanti intr-o singura zi ([Zile si Nopti, 12 iulie 2026](https://zilesinopti.ro/?p=867524)). La o asemenea multime, o zona care se umple peste limita devine un risc de siguranta, iar zonele libere din jur raman nefolosite. Seara noastra simulata are aceeasi marime: 155.000 de oameni.
 

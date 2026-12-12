@@ -203,3 +203,7 @@ Done: punctul 3: in /ops, un click pe o zona (pe harta, sau pe randul ei din lis
 Decided: panoul ia totul din State, fara calcule noi in browser; pragurile 0,85/0,5 din text sunt cele din sim/run.py. Pe ecrane inguste panoul vine sub harta si pagina deruleaza singura la el
 Didn't work: densitatea din detalii e cea din simulare; camera schimba doar tier-ul zonei (limita cunoscuta: seara e calculata dinainte)
 Next: repornit uvicorn pe :8000 cu codul nou, capturile din README refacute
+
+## Sambata 22:16 (Dev C, integrator)
+Done: repornit uvicorn pe :8000 cu codul nou (prognoza, Isolation Forest, detaliile zonei), intr-o fereastra PowerShell separata ("MOVE PLEASE uvicorn :8000"), cu aceeasi comanda ca inainte; cloudflared (PID 9292) neatins. Pornit in 1,5 s. Prin tunel: /ops si /p 200, State cu load_15m, reset 403. docs/img/ops.png refacut de pe :8000 la 19:00 (2,71 / 2,25, "in 15 min" pe harta, detaliile Main Stage deschise); README actualizat. Serverul meu de test de pe :8001 oprit
+Next: Razvan: serverul de pe :8000 ruleaza acum in fereastra noua; il opresti cu Ctrl+C acolo
