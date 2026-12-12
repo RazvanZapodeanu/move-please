@@ -71,7 +71,7 @@ def test_sim_evening_plays_the_steps_at_the_server_tick():
     assert ev.state()["zones"][0]["count"] == 1000
     ev.step()
     s = ev.state()
-    assert s["t"] == STEP_T and s["clock"] == clock(STEP_T) == "20:00"
+    assert s["t"] == STEP_T and s["clock"] == clock(STEP_T) == "18:00"
     assert s["zones"][0]["count"] == 1000 + STEP_T // 10  # the sim's step at t = 30 s
     assert s["boosts"] == []  # the balancer's boosts go through Phones, not straight in
     for _ in range(10):
@@ -299,3 +299,10 @@ def test_hub_sends_peak_without():
     hub_off.evening.t = hub_off.evening.end_t
     m = hub_off.build_state()["metrics"]
     assert m["peak_density_without"] == m["peak_density"]        # the run shown IS the one without
+
+
+def test_server_clock_is_the_sims_clock():
+    from sim.run import simulate
+    for s in simulate(3, scenario="saturday", balancer=False, seed=42):
+        assert clock(s.t) == s.clock
+    assert clock(0) == "18:00"

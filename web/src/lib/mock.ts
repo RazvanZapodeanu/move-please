@@ -3,7 +3,7 @@ export type Boost = { id: string; type: string; from_zones: string[]; to_zone: s
 export type State = { t: number; clock: string; seed: number; speed: number; zones: Zone[]; boosts: Boost[]; alerts: { id: string; zone_id: string; tier: string; reason: string; ts: number; needs_ack: boolean }[]; metrics: { peak_density: number; minutes_over_4: number; avg_wait_bar_s: number; exit_rate_ppm: number; moved_total: number; reward_cost_lei: number; sponsor_visits: number; accept_rate: number; peak_density_without?: number | null } };
 
 export const mockState: State = {
-  t: 8460, clock: "22:21", seed: 42, speed: 60,
+  t: 8460, clock: "20:21", seed: 42, speed: 60,
   zones: [
     { id: "stage_main", count: 41200, density: 1.37, load: .69, wait_s: 0, tier: "normal", trend: .004, pressure: .003 },
     { id: "stage_east", count: 18800, density: 1.12, load: .56, wait_s: 0, tier: "normal", trend: -.002, pressure: .001 },

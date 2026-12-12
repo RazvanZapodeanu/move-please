@@ -35,7 +35,7 @@ $env:NEXT_PUBLIC_WS_URL = "ws://127.0.0.1:8000"
 npm run dev
 ```
 
-`npm ci` e nevoie doar o data (instaleaza din `package-lock.json`). Variabila trebuie setata in aceeasi fereastra, inainte de `npm run dev`, pentru ca Next.js o pune in pagina la compilare. Deschide `http://localhost:3000/ops`: pastila din dreapta sus trebuie sa arate „Live · WebSocket”, iar ora sa avanseze (un minut simulat pe secunda). Optional, intr-o a treia fereastra, in radacina: `..\.venv\Scripts\python.exe -m vision.run --replay vision\replays\cam_square_spike.jsonl` (camera pe `stage_east`: advisory, apoi warning cu alerta pe `/ops`). Ca sa reiei seara de la 20:00: `Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/control -ContentType "application/json" -Body '{"action":"reset"}'`.
+`npm ci` e nevoie doar o data (instaleaza din `package-lock.json`). Variabila trebuie setata in aceeasi fereastra, inainte de `npm run dev`, pentru ca Next.js o pune in pagina la compilare. Deschide `http://localhost:3000/ops`: pastila din dreapta sus trebuie sa arate „Live · WebSocket”, iar ora sa avanseze (un minut simulat pe secunda). Optional, intr-o a treia fereastra, in radacina: `..\.venv\Scripts\python.exe -m vision.run --replay vision\replays\cam_square_spike.jsonl` (camera pe `stage_east`: advisory, apoi warning cu alerta pe `/ops`). Ca sa reiei seara de la 18:00: `Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/control -ContentType "application/json" -Body '{"action":"reset"}'`.
 
 ## Ce merge acum
 
@@ -57,7 +57,7 @@ npm run dev
 
 `server/sim_evening.py` ruleaza `sim.run.simulate()` (Dev A) pentru seara din `shared/scenarios/saturday.json`: 31.000 de agenti, pasi de 10 s, seed 42.
 - **Calculata o data, redata la 2 Hz.** `simulate()` calculeaza toata seara intr-un apel (~20 s cu balancer-ul, sub 1 s fara). Serverul o tine in memorie si o reda la viteza 60: un tick = 30 s simulate, deci seara de 9 ore tine 9 minute. La final, `t` se opreste la ultimul pas. Rezultatul e in `server/.cache/` (are propriul `.gitignore`), cu cheia = hash-ul fisierelor `sim/*.py` + scenariu + comutatorul de balancer: orice schimbare in `sim/` sau in scenariu recalculeaza seara.
-- **Ceasul** e cel din contractul #2 (`t = 0` la 20:00); simularea isi numara ora de la 18:00 (de aliniat cu Dev A).
+- **Ceasul:** `t = 0` e 18:00, ca in simulare (`sim/run.py`). Si mock-ul, si textele de pe telefon (`Valabil pana la ...`) folosesc acelasi ceas. Seara are 3240 de pasi de 10 s, deci se termina la `t = 32400`, la 03:00.
 - **Tier:** cel mai sever dintre tier-ul simularii (din densitate, pragurile 3/4/5) si cel de la senzori (`vision.tiers`). Pe seara de sambata simularea ramane sub 3/m², deci in practica tier-ul vine de la camera.
 - **Boost-urile balancer-ului** ajung pe telefoane: la fiecare tick, `Hub.tick` da boost-urile care au inceput (`starts_t`) lui `Phones.add_phone_boost`. De acolo merg ca boost-ul de test: in `State` cat timp sunt active si zona tinta e sub warning (regula 1), oferite telefoanelor deschise cu regulile 2-5. In simulare un agent care accepta pleaca imediat si e numarat la `claimed`, asa ca `accepted` = `claimed` pentru partea simulata. Dupa un reset, aceleasi boost-uri primesc id-uri noi (`b_85_1_r2`), ca la `b_test_NN`.
 - **`peak_density` / `peak_density_without`:** cea mai mare densitate medie de zona (oameni / `area_m2`) vazuta pana la `t`, in oricare zona, in seara aratata si in aceeasi seara fara balancer, la acelasi `t`. Serverul o calculeaza o data, langa cealalta (cache, sub 1 s), iar cu `MP_BALANCER=off` cele doua sunt egale. La final ies 2,24 cu balancer si 2,71 fara, adica exact ce printeaza `python -m sim.run`.
@@ -102,7 +102,7 @@ Pentru Dev B (pagina `/p`), in ordine:
    - Un join repetat cu acelasi id (reload) e permis. `age_band` ramane cel de la primul join, ca sa nu poata fi relaxat pentru alcool (regula 4); `opt_in` se poate schimba oricand.
 2. **Socket.** Telefonul deschide `WS /ws/attendee/{id}`. Fara join, handshake-ul e refuzat. Mesajele vin de la server, telefonul nu trimite nimic pe socket:
    - `{"type": "hello", "t", "clock", "offers": [...]}` imediat. Contine ofertele inca deschise (cu `"accepted": true/false`), ca un reload sa le arate din nou.
-   - `{"type": "boost", "boost": {...}}` cand pleaca o oferta, cu campurile `id, type, to_zone, to_zone_name, reward {label, value_lei}, expires_t, expires_clock, text`. **Nu** contine `reason`, procente sau tinte (regula 5); `text` e un singur template neutru: „Festival bonus la East Stage. Valabil pana la 20:29.”
+   - `{"type": "boost", "boost": {...}}` cand pleaca o oferta, cu campurile `id, type, to_zone, to_zone_name, reward {label, value_lei}, expires_t, expires_clock, text`. **Nu** contine `reason`, procente sau tinte (regula 5); `text` e un singur template neutru: „Festival bonus la East Stage. Valabil pana la 18:29.”
    - `{"type": "boost_end", "boost_id", "text": "Oferta s-a incheiat."}` cand oferta expira sau zona tinta intra in warning (regula 1).
 3. **Evenimente.** `POST /api/event` cu `{"attendee_id", "type", "boost_id"}`; la `checkin` si `leave` e nevoie de `zone_id`; la claim, optional, `code`. Raspunsul e `{"ok": true, "flags": [...]}` sau `{"ok": false, "reason": ...}`. Motivele de refuz: `not_offered`, `ended`, `not_accepted`, `not_verified` (anti-frauda, cu `flags`), `full`, `zone_required`, `boost_required`.
 
@@ -129,7 +129,7 @@ Ce verifica serverul:
 | Corp | Ce face | Raspuns |
 |---|---|---|
 | `{"action": "test_boost"}` | un boost `stage_main` → `food_court_a`, 15 min simulate, fara alcool, pentru telefoanele deschise; pleaca la urmatorul tick (≤ 0,5 s). Tinta nu e zona camerei (`stage_east`), ca o alerta de la camera sa nu blocheze butonul de demo | `{"ok": true, "boost_id": "b_test_01", "waiting_phones": 3}` sau `{"ok": false, "reason": "target_blocked"}` cand `food_court_a` e in warning (regula 1) |
-| `{"action": "reset"}` | aceeasi seara de la `t = 0` (seed 42): seara (simularea nu se recalculeaza), ofertele, limitele din regula 3, istoricul anti-frauda, tier-urile si alertele. Ofertele deschise primesc `boost_end`; telefoanele raman intrate si conectate, nimeni nu scaneaza din nou | `{"ok": true, "t": 0, "clock": "20:00"}` |
+| `{"action": "reset"}` | aceeasi seara de la `t = 0` (seed 42): seara (simularea nu se recalculeaza), ofertele, limitele din regula 3, istoricul anti-frauda, tier-urile si alertele. Ofertele deschise primesc `boost_end`; telefoanele raman intrate si conectate, nimeni nu scaneaza din nou | `{"ok": true, "t": 0, "clock": "18:00"}` |
 
 - `waiting_phones` = cate telefoane deschise o pot primi acum. **Regula 3 ramane dura:** un telefon care a primit o oferta in ultimele 30 de minute simulate (30 s reale la viteza 60) sau care a primit deja 3 nu o primeste. Pentru demo: reset, juratii intra, apoi boost de test.
 - Dupa reset, `t` din `State` coboara la 0: graficele din `/ops` trebuie sa suporte un `t` care scade.

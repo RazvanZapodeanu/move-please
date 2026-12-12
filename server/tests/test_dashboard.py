@@ -30,9 +30,9 @@ def check_state(s):
 
 
 def test_clock_matches_contract_example():
-    assert clock(0) == "20:00"
-    assert clock(8460) == "22:21"  # contract #2
-    assert clock(5 * 3600) == "01:00"
+    assert clock(0) == "18:00"     # as the sim (sim/run.py)
+    assert clock(8460) == "20:21"  # contract #2
+    assert clock(7 * 3600) == "01:00"  # past midnight
 
 
 def test_mock_is_deterministic_and_follows_the_contract():

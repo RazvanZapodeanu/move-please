@@ -12,7 +12,7 @@ What the server adds (the sim knows nothing about sensors or phones):
 - boosts: each boost of the sim's balancer is handed to Phones.add_phone_boost when its
   starts_t comes. From there it is offered to the open phones (rules 1-5, server/phones.py) and
   shown on /ops while it is active and its target zone is below warning (rule 1)
-- clock: contract #2 (t = 0 is 20:00); the sim's own clock starts at 18:00
+- clock: server.evening.clock (t = 0 is 18:00, the same as the sim's own clock)
 - reward_cost_lei: claimed x reward.value_lei over the balancer's boosts so far; the sim's own
   metric counts 1 leu per moved person whatever the reward is worth
 - peak_density_without: peak_density of the same evening without the balancer (same seed, same

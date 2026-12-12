@@ -14,7 +14,7 @@ SEED = 42
 SPEED = 60                  # simulated seconds per real second (the 9 h evening in 9 min)
 TICK_S = 0.5                # real seconds between two States (2 Hz)
 STEP_T = int(SPEED * TICK_S)
-START_CLOCK_S = 20 * 3600   # t = 0 is 20:00 (contract #2: t 8460 -> "22:21")
+START_CLOCK_S = 18 * 3600   # t = 0 is 18:00, as in sim/run.py (contract #2: t 8460 -> "20:21")
 
 # Walking paths (a, b, walk_s, width_m), both ways, used only while the scenario has no
 # `neighbors` (saturday.json has them empty for now). vision.fraud needs walking times for

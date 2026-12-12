@@ -72,7 +72,7 @@ def test_offer_is_neutral_and_has_no_ops_data():
     assert offered(msgs) == [("a_1", "b_0001")]
     view = msgs[0][1]["boost"]
     assert set(view) == PUBLIC_KEYS
-    assert view["text"] == "2 la 1 la limonada la Food Court A. Valabil pana la 20:15."
+    assert view["text"] == "2 la 1 la limonada la Food Court A. Valabil pana la 18:15."
     low = view["text"].lower()
     assert not [w for w in DANGER if w in low]
 
@@ -399,7 +399,7 @@ def test_reset_restarts_the_evening_for_ops_and_phones():
             wait_sim(client, 600)
             assert hub.alerts and hub.tiers
             r = control(client, "reset").json()
-            assert r["ok"] and r["t"] == 0 and r["clock"] == "20:00"
+            assert r["ok"] and r["t"] == 0 and r["clock"] == "18:00"
             assert not hub.alerts and not hub.tiers
             assert next_message(phone, "boost_end")["boost_id"] == first["id"]
             r = control(client, "test_boost").json()
