@@ -14,14 +14,24 @@ tells phones when a boost they hold has ended. Hard rules enforced here (CLAUDE.
   3. at most 3 offers per attendee per evening, 30 simulated minutes apart, opted-in only
   4. no alcohol for "<16" and "16-17"; "<16" get no targeted offer at all (no personalization)
   5. the phone sees one neutral template (reward, place, time), never the ops reason or loads
+
+Anti-fraud (vision/fraud.py) checks every accept and claim: its rules refuse a claim, and its
+Isolation Forest marks one ("unusual_pattern": still paid, logged for review). The model is
+ready from the first claim of every evening: it starts fitted on synthetic honest claims
+(fraud_prior), and the hub refits it on those plus the evening's real claims every REFIT_EVERY
+claims, off the event loop (server.main, Hub.refit_fraud).
 """
+import functools
 import heapq
+import logging
 from collections import Counter
 from dataclasses import dataclass, field
 
 from server.evening import clock
-from vision.fraud import FraudDetector
+from vision.fraud import FraudDetector, honest_claim_rows, synthetic_model
 from vision.tiers import TIER_LEVEL
+
+log = logging.getLogger("uvicorn.error")
 
 MAX_OFFERS = 3          # rule 3: per attendee per evening
 MIN_GAP_S = 30 * 60     # rule 3: simulated seconds between two offers
@@ -29,6 +39,7 @@ MAX_SHARE = 0.2         # rule 2: share of a zone's people a boost may target
 MIN_LEFT_S = 10 * 60    # no new offer for a boost ending sooner (10 s real): it would use up one of
                         # the 3 offers of rule 3 for a card that disappears at once
 MINORS = {"<16", "16-17"}
+REFIT_EVERY = 10        # real claims between two refits of the anti-fraud model
 
 # Test boost (POST /api/control): to the food court (cold in the sim and in the mock), 15
 # simulated minutes, for every open phone that is not there already (from_zones = all the other
@@ -44,6 +55,21 @@ TEST_REWARD = {"label": "2 la 1 la limonada", "value_lei": 15, "sponsor_id": "sp
 AUTO_FIRST_S = 15
 AUTO_EVERY_S = 60
 AUTO_LEN_S = 45 * 60   # simulated: 45 s real to accept and walk, ended before the next one comes
+
+
+@functools.lru_cache(maxsize=1)
+def fraud_prior():
+    """(rows, model) every evening's anti-fraud model starts with: synthetic honest claims and the
+    Isolation Forest fitted on them (once per process, ~1 s). Without scikit-learn: (None, None),
+    and the rules alone decide."""
+    try:
+        rows, model = honest_claim_rows(), synthetic_model()
+    except ImportError:
+        log.warning("anti-fraud: scikit-learn missing, rules only (no Isolation Forest)")
+        return None, None
+    log.info("anti-fraud: rules + Isolation Forest (fitted on %d synthetic honest claims, refit "
+             "every %d real claims)", len(rows), REFIT_EVERY)
+    return rows, model
 
 
 def blocked(tiers, zone_id):
@@ -119,7 +145,9 @@ class Phones:
 
     def _new_evening(self):
         """Everything that belongs to one evening; attendees and sockets stay."""
-        self.fraud = FraudDetector(self.zones)
+        rows, model = fraud_prior()
+        self.fraud = FraudDetector(self.zones, prior_rows=rows, model=model)
+        self.fit_at = 0           # real claims the anti-fraud model had seen at its last fit
         self.phone_boosts = {}    # boost_id -> Boost meant for phones (test boost, sim balancer)
         self.boosts = {}          # boost_id -> copy of the Boost as last seen in a State
         self.active = set()       # phone boost ids active in the last State
@@ -313,6 +341,16 @@ class Phones:
                        reward_cost_lei=m["reward_cost_lei"] + spent)
         return dict(state, boosts=boosts, metrics=metrics)
 
+    # -- anti-fraud model refits (server.main, Hub.refit_fraud) -------------------------------
+    @property
+    def refit_due(self):
+        return self.fraud.model_ready and self.fraud.real_claims - self.fit_at >= REFIT_EVERY
+
+    def take_refit(self):
+        """(detector, rows) to fit a new model on; the next refit is due REFIT_EVERY claims later."""
+        self.fit_at = self.fraud.real_claims
+        return self.fraud, self.fraud.training_rows()
+
     # -- POST /api/event --------------------------------------------------------------------
     def event(self, req, t):
         """accept / decline / claim / checkin / leave. ts is the server's simulated time: a phone
@@ -359,6 +397,9 @@ class Phones:
         flags = self.fraud.check(e)
         if [f for f in flags if f != "unusual_pattern"]:  # rules refuse; the model only marks
             return {"ok": False, "reason": "not_verified", "flags": flags}
+        if flags:
+            log.info("anti-fraud: claim by %s on %s marked unusual_pattern by the model (paid, for "
+                     "review)", att.id, bid)
         if boost["claimed"] + self.claims[bid] >= boost["max_claims"]:
             return {"ok": False, "reason": "full"}
         att.claimed.add(bid)

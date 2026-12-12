@@ -151,7 +151,8 @@ Verificat pe date sintetice (`vision/synthetic.py`, seed 42, plus 30-100 de seed
 
 Regulile vin inaintea unui model pentru ca fiecare flag are un motiv pe care il intelege ops si il poate audita sponsorul, si merg de la primul claim, fara date de antrenare.
 
-**Peste reguli: Isolation Forest (optional).** Dupa `det.fit_model()` (de la 50 de claim-uri in sus), claim-urile care scapa de toate regulile, dar nu seamana cu ale nimanui altcuiva in seara respectiva, primesc `unusual_pattern`.
+**Peste reguli: Isolation Forest.** Dupa `det.fit_model()` (de la 50 de claim-uri in sus), claim-urile care scapa de toate regulile, dar nu seamana cu ale nimanui altcuiva in seara respectiva, primesc `unusual_pattern`.
+- **Pe server e activ:** o seara incepe fara claim-uri, asa ca serverul porneste detectorul cu `FraudDetector(zones, prior_rows=honest_claim_rows(), model=synthetic_model())`. Asta inseamna 2000 de claim-uri cinstite sintetice: 1-2 pe ora; ritm lognormal in jur de 1,25 (70%), 2-5 (20%), fara zona de plecare (10%). Detectorul se reantreneaza la 10 claim-uri reale (`training_rows`, `use_model`). Cu amestecul asta, pe seed-urile 42, 1, 7 si 3, modelul marcheaza ritmul 0,5-0,65 si nimic intre 0,7 si 3. Fara cei 20% lenti, golul dintre 2 si 5 era rar populat, iar cei care merg incet erau marcati. Cu 400 de randuri in loc de 2000, zona marcata se muta de la un seed la altul.
 - **Feature-uri:** claim-uri in ultima ora si ritmul (timp de la accept / timp de mers).
 - **De ce nesupervizat:** nu avem frauda etichetata, iar frauda e rara.
 - **Exemplu din teste:** cineva care face 4 claim-uri intr-o ora, fiecare la 0,6 × timpul de mers, e chiar peste limita regulii `too_fast` (0,5 ×). Modelul il prinde pe 30/30 seed-uri, cu 1,3% alarme false pe claim-uri cinstite.

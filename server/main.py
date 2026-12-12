@@ -29,6 +29,7 @@ from server.evening import REPO, TICK_S, load_zones, worst_tier
 from server.mock_state import MockEvening
 from server.phones import Phones
 from server.sim_evening import SimEvening, load_run
+from vision.fraud import fit_isolation_forest
 from vision.tiers import TIER_LEVEL, TierEngine
 
 log = logging.getLogger("uvicorn.error")
@@ -139,7 +140,25 @@ class Hub:
         self.alerts = []         # Alert (contract #6), shown in State.alerts
         self.dashboards = set()  # open /ws/dashboard sockets
         self.phones = Phones(self.zones)
+        self.refit_task = None   # the anti-fraud model being refit in a thread, if any
         self.state = self.build_state()
+
+    def refit_fraud(self):
+        """Refit the anti-fraud Isolation Forest on its synthetic claims plus tonight's, in a thread
+        (~1 s of CPU, the 2 Hz tick goes on meanwhile). The detector keeps using its last model
+        until the new one is ready; a reset or a demo loop in between drops the result."""
+        if self.refit_task is not None and not self.refit_task.done():
+            return  # one at a time; still due, so the next claim starts it
+        detector, rows = self.phones.take_refit()
+
+        async def fit():
+            model = await asyncio.to_thread(fit_isolation_forest, rows)
+            if self.phones.fraud is detector:
+                detector.use_model(model)
+                log.info("anti-fraud: Isolation Forest refit on %d claims (%d real tonight)",
+                         len(rows), detector.real_claims)
+
+        self.refit_task = asyncio.create_task(fit())
 
     def load_baseline(self):
         """The same evening without the balancer, for metrics.peak_density_without (/ops: with vs
@@ -381,7 +400,10 @@ def create_app(source=None, balancer=None, loop=None, demo_auto=None):
         if ev.attendee_id not in hub.phones.attendees:
             raise HTTPException(404, "unknown attendee_id: POST /api/join first")
         # Offers, accepts and claims reach /ws/dashboard with the next tick (<= 0.5 s).
-        return hub.phones.event(ev.model_dump(), hub.evening.t)
+        result = hub.phones.event(ev.model_dump(), hub.evening.t)
+        if hub.phones.refit_due:
+            hub.refit_fraud()
+        return result
 
     @app.websocket("/ws/attendee/{attendee_id}")
     async def ws_attendee(ws: WebSocket, attendee_id: str):

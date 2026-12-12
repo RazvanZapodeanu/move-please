@@ -12,12 +12,17 @@ claim (no verified visit, no reward) when it returns flags. Rules (docs/playbook
 Why rules and not a model first: each flag comes with a reason ops can read and a sponsor
 can audit, and they work from the first claim, with no training data.
 
-On top of the rules, an optional Isolation Forest (fit_model) learns what the evening's claims
-look like (claims per hour, walking pace, time since accept) and flags "unusual_pattern" for
-claims that dodge every rule but still look unlike everyone else, e.g. always arriving at
-0.6x the walking time, just above the too_fast limit. It is meant for review in /ops, not
-for refusing a reward on its own.
+On top of the rules, an Isolation Forest learns what honest claims look like (claims in the
+last hour, walking pace) and flags "unusual_pattern" for claims that dodge every rule but still
+look unlike everyone else, e.g. arriving at 0.6x the walking time, just above the too_fast
+limit. It marks, it does not refuse a reward on its own.
+
+Where it learns from: an evening starts with no claims, and the model needs MODEL_MIN_CLAIMS.
+So the server starts each evening with synthetic_model(), fitted on honest_claim_rows()
+(synthetic honest claims, assumptions in its docstring), and refits on those plus the evening's
+real claims as they come (FraudDetector(prior_rows=...), fit_model()).
 """
+import functools
 import heapq
 from collections import Counter, defaultdict, deque
 
@@ -33,6 +38,43 @@ LOCATED = {"join", "accept", "decline", "claim", "checkin", "leave"}
 MODEL_MIN_CLAIMS = 50     # do not fit the Isolation Forest on fewer claims than this
 MODEL_CONTAMINATION = 0.02
 PACE_CAP = 5.0            # time-since-accept / walk; 5 = "took much longer than walking", all the same
+SYNTH_CLAIMS = 2000       # synthetic honest claims the server's model starts the evening with
+
+
+def honest_claim_rows(n=SYNTH_CLAIMS, seed=42):
+    """Model features (see _claim_features) of n synthetic honest claims. Assumptions, not data:
+
+    claims in the last hour: 1 (75%) or 2 (25%); rule 3 (offers 30 min apart) allows 3 only
+        at the very edge, so 3 is left as rare
+    pace (time since accept / walking time to the target):
+        70% walked there: lognormal around 1.25 (95% between 0.84 and 1.85)
+        20% took their time (a bar, a queue on the way): 2 .. PACE_CAP
+        10% no starting zone known (a phone that never said where it was): PACE_CAP
+
+    Why this mix (measured, seeds 42, 1, 7, 3): with it the model marks claims at 0.5-0.65x the
+    walk (rules refuse only under 0.5x) for any number of claims, and nothing from 0.7x to 3x.
+    Without the slow 20% the gap between 2x and PACE_CAP was sparse and slow walkers got marked;
+    with 400 rows instead of 2000 the marked region moved from seed to seed.
+    """
+    rng = np.random.default_rng(seed)
+    claims = rng.choice([1.0, 2.0], size=n, p=[0.75, 0.25])
+    kind = rng.choice(3, size=n, p=[0.70, 0.20, 0.10])
+    pace = np.where(kind == 0, np.exp(rng.normal(np.log(1.25), 0.2, n)),
+                    np.where(kind == 1, rng.uniform(2.0, PACE_CAP, n), PACE_CAP))
+    return np.column_stack([claims, np.minimum(pace, PACE_CAP)]).tolist()
+
+
+def fit_isolation_forest(rows, contamination=MODEL_CONTAMINATION):
+    from sklearn.ensemble import IsolationForest  # lazy: importing vision.fraud stays light
+    return IsolationForest(n_estimators=200, contamination=contamination,
+                           random_state=42).fit(np.array(rows))
+
+
+@functools.lru_cache(maxsize=1)
+def synthetic_model():
+    """The Isolation Forest on honest_claim_rows(), fitted once per process (deterministic, seed
+    42): every evening (reset, demo loop) starts with it, ready from the first claim."""
+    return fit_isolation_forest(honest_claim_rows())
 
 
 def build_graph(zones):
@@ -67,7 +109,10 @@ class FraudDetector:
     """Usage (server/): det = FraudDetector(scenario_zones); det.add_boost(boost);
     flags = det.check(event)  # [] = ok."""
 
-    def __init__(self, zones=()):
+    def __init__(self, zones=(), prior_rows=None, model=None):
+        """prior_rows: claims to learn from before the evening has its own (honest_claim_rows());
+        model: an Isolation Forest already fitted on them (synthetic_model()), used until the
+        next fit_model()."""
         self.graph = build_graph(zones)
         self._walk_cache = {}
         self._boosts = {}
@@ -81,7 +126,8 @@ class FraudDetector:
         self._flags = defaultdict(Counter)       # attendee -> Counter(flag)
         self._claims_by_attendee = defaultdict(deque)  # attendee -> ts of claims in the last hour
         self._claim_rows = []                    # model features of every claim so far
-        self._model = None
+        self._prior_rows = [list(r) for r in prior_rows or []]
+        self._model = model
 
     # -- inputs --------------------------------------------------------------
     def add_boost(self, boost):
@@ -100,18 +146,34 @@ class FraudDetector:
         """All flags raised for one attendee so far, e.g. Counter({'too_fast': 2})."""
         return Counter(self._flags.get(attendee_id, {}))
 
+    @property
+    def model_ready(self):
+        return self._model is not None
+
+    @property
+    def real_claims(self):
+        """Claims checked this evening (each one is also a training row for the next fit)."""
+        return len(self._claim_rows)
+
+    def training_rows(self):
+        """What fit_model() learns from: the prior rows, then this evening's claims."""
+        return self._prior_rows + self._claim_rows
+
+    def use_model(self, model):
+        """A model fitted elsewhere (the server fits on training_rows() off its event loop)."""
+        self._model = model
+
     def fit_model(self, contamination=MODEL_CONTAMINATION):
-        """Fit the Isolation Forest on the claims seen so far; True if fitted.
+        """Fit the Isolation Forest on the prior rows plus the claims seen so far; True if fitted.
 
         Unsupervised on purpose: we have no labelled fraud, and fraud is rare, so "unlike
-        almost every other claim tonight" is the signal. Call it now and then (say every
-        10 simulated minutes); later claims get "unusual_pattern" when the model isolates them.
+        almost every other claim tonight" is the signal. Call it now and then (the server does
+        every REFIT_EVERY claims); later claims get "unusual_pattern" when the model isolates them.
         """
-        if len(self._claim_rows) < MODEL_MIN_CLAIMS:
+        rows = self.training_rows()
+        if len(rows) < MODEL_MIN_CLAIMS:
             return False
-        from sklearn.ensemble import IsolationForest  # lazy: importing vision.fraud stays light
-        self._model = IsolationForest(n_estimators=200, contamination=contamination,
-                                      random_state=42).fit(np.array(self._claim_rows))
+        self._model = fit_isolation_forest(rows, contamination)
         return True
 
     # -- the check -----------------------------------------------------------

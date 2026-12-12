@@ -4,6 +4,7 @@ and POST /api/control (reset, test boost).
 Unit tests drive Phones with hand-made States (fast, deterministic) for hard rules 1-5;
 the endpoint tests at the end run the real app, ticks included (criterion 4 rehearsal).
 """
+import asyncio
 import time
 
 import pytest
@@ -255,7 +256,8 @@ def test_accept_then_claim_too_soon_is_refused():
     assert ph.event(ev("a_1", "accept"), 0)["ok"]
     # bar_east -> food_court_a is 180 s on foot; a claim before half of it is too fast
     r = ph.event(ev("a_1", "claim"), 60)
-    assert r == {"ok": False, "reason": "not_verified", "flags": ["too_fast"]}
+    # the rule refuses it; the Isolation Forest, active from the first claim, finds it unusual too
+    assert r == {"ok": False, "reason": "not_verified", "flags": ["too_fast", "unusual_pattern"]}
 
 
 def test_claim_after_the_walk_counts_once_and_ops_sees_it():
@@ -271,6 +273,92 @@ def test_claim_after_the_walk_counts_once_and_ops_sees_it():
     assert s["boosts"][0]["claimed"] == 1 and s["boosts"][0]["targets"] == 121
     assert s["metrics"]["moved_total"] == 1 and s["metrics"]["sponsor_visits"] == 1
     assert s["metrics"]["reward_cost_lei"] == 15  # the boost's reward.value_lei, not a flat rate
+
+
+# ------------------------------------------------------------------ anti-fraud model (Isolation Forest)
+
+def test_anti_fraud_model_is_ready_from_the_first_claim_of_every_evening():
+    ph = phones(ADULT)
+    assert ph.fraud.model_ready and ph.fraud.real_claims == 0
+    ph.reset()
+    assert ph.fraud.model_ready
+    ph.new_loop(5830)
+    assert ph.fraud.model_ready
+
+
+def test_model_marks_a_claim_just_above_the_too_fast_limit_and_it_is_still_paid():
+    ph = phones(ADULT)
+    plan(ph, 0, [boost()])
+    ph.event(ev("a_1", "accept"), 0)
+    # bar_east -> food_court_a is 180 s: 110 s is 0.61x the walk, above too_fast (0.5x), so no
+    # rule refuses it, but no honest claim the model learned from is that quick
+    assert ph.event(ev("a_1", "claim"), 110) == {"ok": True, "flags": ["unusual_pattern"]}
+    s = ph.overlay(state(110, [boost()]))
+    assert s["boosts"][0]["claimed"] == 1 and s["metrics"]["sponsor_visits"] == 1
+
+
+def test_model_leaves_honest_claims_alone():
+    ph = phones(ADULT, ("a_2", "18+", True, None))
+    plan(ph, 0, [boost()])
+    for aid in ("a_1", "a_2"):
+        ph.event(ev(aid, "accept"), 0)
+    assert ph.event(ev("a_1", "claim"), 230) == {"ok": True, "flags": []}   # 1.3x the walk
+    # a phone that never said where it was: no walk to compare with
+    assert ph.event(ev("a_2", "claim"), 120) == {"ok": True, "flags": []}
+
+
+def test_hub_refits_the_model_in_a_thread_every_10_claims():
+    from server.main import Hub
+    from server.phones import REFIT_EVERY
+    from vision.fraud import SYNTH_CLAIMS
+
+    async def go():
+        hub = Hub("mock", balancer=False, loop=False)
+        first = hub.phones.fraud._model
+        for i in range(REFIT_EVERY - 1):
+            hub.phones.fraud.check({"attendee_id": f"x{i}", "type": "claim", "ts": 60 * i, "zone_id": "bar_east"})
+        assert not hub.phones.refit_due
+        hub.phones.fraud.check({"attendee_id": "x9", "type": "claim", "ts": 600, "zone_id": "bar_east"})
+        assert hub.phones.refit_due
+        hub.refit_fraud()
+        assert not hub.phones.refit_due      # taken: the next one is due 10 claims later
+        await hub.refit_task
+        assert hub.phones.fraud._model is not first
+        assert len(hub.phones.fraud.training_rows()) == SYNTH_CLAIMS + REFIT_EVERY
+
+    asyncio.run(go())
+
+
+def test_a_refit_that_ends_after_a_reset_is_dropped():
+    from server.main import Hub
+
+    async def go():
+        hub = Hub("mock", balancer=False, loop=False)
+        for i in range(10):
+            hub.phones.fraud.check({"attendee_id": f"x{i}", "type": "claim", "ts": 60 * i, "zone_id": "bar_east"})
+        hub.refit_fraud()
+        hub.reset()
+        fresh = hub.phones.fraud._model
+        await hub.refit_task
+        assert hub.phones.fraud._model is fresh and hub.phones.fraud.real_claims == 0
+
+    asyncio.run(go())
+
+
+def test_without_scikit_learn_the_rules_still_decide(monkeypatch):
+    import server.phones
+
+    def missing():
+        raise ImportError("no sklearn")
+
+    monkeypatch.setattr(server.phones, "synthetic_model", missing)
+    assert server.phones.fraud_prior.__wrapped__() == (None, None)
+    monkeypatch.setattr(server.phones, "fraud_prior", lambda: (None, None))
+    ph = phones(ADULT)
+    assert not ph.fraud.model_ready and not ph.refit_due
+    plan(ph, 0, [boost()])
+    ph.event(ev("a_1", "accept"), 0)
+    assert ph.event(ev("a_1", "claim"), 60)["flags"] == ["too_fast"]
 
 
 def test_accepting_twice_counts_once():
