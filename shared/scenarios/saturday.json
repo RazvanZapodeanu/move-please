@@ -1,0 +1,107 @@
+{
+  "id": "saturday",
+  "name": "Saturday Festival Evening",
+  "seed": 42,
+  "duration_s": 32400,
+  "dt_s": 10,
+  "agents": 31000,
+  "people_per_agent": 5,
+  "zones": [
+    {
+      "id": "stage_main",
+      "name": "Main Stage",
+      "type": "stage",
+      "polygon": [[0, 0], [8, 0], [8, 8], [0, 8]],
+      "area_m2": 26000,
+      "capacity_plan": 52000,
+      "capacity_unstable": 104000,
+      "servers": 0,
+      "service_s": 0,
+      "sponsor_id": null,
+      "neighbors": []
+    },
+    {
+      "id": "stage_east",
+      "name": "East Stage",
+      "type": "stage",
+      "polygon": [[10, 0], [18, 0], [18, 8], [10, 8]],
+      "area_m2": 24000,
+      "capacity_plan": 48000,
+      "capacity_unstable": 96000,
+      "servers": 0,
+      "service_s": 0,
+      "sponsor_id": null,
+      "neighbors": []
+    },
+    {
+      "id": "food_court_a",
+      "name": "Food Court A",
+      "type": "food",
+      "polygon": [[20, 0], [28, 0], [28, 8], [20, 8]],
+      "area_m2": 18000,
+      "capacity_plan": 36000,
+      "capacity_unstable": 72000,
+      "servers": 30,
+      "service_s": 60,
+      "sponsor_id": null,
+      "neighbors": []
+    },
+    {
+      "id": "bar_east",
+      "name": "East Bar",
+      "type": "bar",
+      "polygon": [[30, 0], [38, 0], [38, 8], [30, 8]],
+      "area_m2": 12000,
+      "capacity_plan": 24000,
+      "capacity_unstable": 48000,
+      "servers": 20,
+      "service_s": 45,
+      "sponsor_id": null,
+      "neighbors": []
+    },
+    {
+      "id": "chill_garden",
+      "name": "Chill Garden",
+      "type": "chill",
+      "polygon": [[40, 0], [48, 0], [48, 8], [40, 8]],
+      "area_m2": 30000,
+      "capacity_plan": 60000,
+      "capacity_unstable": 120000,
+      "servers": 0,
+      "service_s": 0,
+      "sponsor_id": null,
+      "neighbors": []
+    },
+    {
+      "id": "sponsor_lounge",
+      "name": "Sponsor Lounge",
+      "type": "sponsor",
+      "polygon": [[50, 0], [58, 0], [58, 8], [50, 8]],
+      "area_m2": 20000,
+      "capacity_plan": 40000,
+      "capacity_unstable": 80000,
+      "servers": 0,
+      "service_s": 0,
+      "sponsor_id": "sp_fictional",
+      "neighbors": []
+    }
+  ],
+  "initial_counts": {
+    "stage_main": 37500,
+    "stage_east": 20000,
+    "food_court_a": 15000,
+    "bar_east": 17500,
+    "chill_garden": 40000,
+    "sponsor_lounge": 25000
+  },
+  "schedule": [
+    {
+      "type": "transfer_surge",
+      "start_s": 600,
+      "end_s": 1800,
+      "agents_per_step": 55,
+      "target_zone": "stage_main",
+      "description": "Fictional headliner arrival surge"
+    }
+  ]
+}

@@ -10,7 +10,19 @@ from sim.balancer import (
     route_is_safe,
     select_targets,
 )
-from sim.run import simulate
+from sim.run import load_scenario, simulate
+
+
+def test_saturday_scenario_is_shared_contract_data_from_any_working_directory(monkeypatch, tmp_path):
+    scenario = load_scenario("saturday")
+    monkeypatch.chdir(tmp_path)
+    assert load_scenario("saturday") == scenario
+    assert scenario["seed"] == 42
+    assert scenario["dt_s"] == 10
+    assert scenario["duration_s"] > 0
+    assert sum(scenario["initial_counts"].values()) == scenario["agents"] * scenario["people_per_agent"]
+    assert all({"id", "name", "type", "polygon", "area_m2", "capacity_plan", "capacity_unstable"} <= zone.keys()
+               for zone in scenario["zones"])
 
 
 def test_routes_cannot_enter_or_cross_warning_zone():
