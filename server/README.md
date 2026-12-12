@@ -14,10 +14,11 @@ Din radacina repo-ului:
 |---|---|
 | `GET /api/state` | ultimul `State` (contract #2) |
 | `WS /ws/dashboard` | un `State` imediat la conectare, apoi cate unul la 0,5 s (2 Hz) |
-| `POST /api/sensor` | `SensorReading` (contract #3) → `vision.tiers` → `State.zones[].tier` si `State.alerts`; raspunde `{"tier": ...}` |
+| `POST /api/sensor` | `SensorReading` (contract #3) → `vision.tiers` → `State.zones[].tier` si `State.alerts`; raspunde `{"tier": ...}`. Doar de pe laptop |
 | `POST /api/join` | participant nou din QR (sau acelasi, la reload) |
 | `WS /ws/attendee/{id}` | ofertele unui telefon: `hello`, apoi `boost` si `boost_end` |
 | `POST /api/event` | `accept`, `decline`, `claim`, `checkin`, `leave` (contract #5), verificate de `FraudDetector` |
+| `POST /api/control` | `{"action": "reset"}` sau `{"action": "test_boost"}`. Doar de pe laptop |
 
 **Pentru Dev B:** `ws://127.0.0.1:8000/ws/dashboard` (de ce nu `localhost`: mai jos), fiecare mesaj e un `State` intreg (JSON text), nu o diferenta. Serverul nu asteapta nimic de la pagina. Daca pagina e prea lenta (> 0,4 s la un mesaj) sau conexiunea pica, serverul o uita: pagina trebuie sa se reconecteze singura. CORS e deschis pentru `http://localhost:3000` si `http://127.0.0.1:3000`, ca `/ops` sa poata face `fetch` pe `/api/state`.
 
@@ -26,7 +27,7 @@ Din radacina repo-ului:
 `server/mock_state.py`: o seara determinista (seed 42), viteza 60 (4 ore in 4 minute), `t = 0` la 20:00.
 - **Zone:** 10 zone fictive (regula 7), cu id-urile pe care le folosesc deja `vision/` (`stage_main`, `bar_main_1`, `exit_e1`). Cand Dev A pune `shared/scenarios/saturday.json`, id-urile trebuie aliniate.
 - **Incarcare:** fiecare zona urmeaza o curba sinusoidala plus zgomot mic. `stage_main` si `bar_main_1` trec de 0,85 (fierbinti), iar `bar_east_2` sta sub 0,5 (rece).
-- **Boost:** la fiecare 30 de minute simulate apare un boost mock de 15 minute, `bar_main_1` → `bar_east_2`, cu 120 de tinte (10% din capacitatea barului; regula 2 permite cel mult 20%). Boost-ul dispare daca zona tinta e in warning sau critical (regula 1).
+- **Boost:** la fiecare 30 de minute simulate apare un boost mock de 15 minute, `bar_main_1` → `bar_east_2`, cu 120 de tinte (10% din capacitatea barului; regula 2 permite cel mult 20%), 14 acceptari si 12 claim-uri pana la final. Boost-ul dispare daca zona tinta e in warning sau critical (regula 1). E pentru multimea simulata si **nu ajunge pe telefoane** (vezi mai jos de ce).
 - **Cai de mers:** `PATHS` da timpii de mers intre zone (`neighbors` din contractul #1), pentru anti-frauda.
 - **Tier si alerte:** nu le inventeaza mock-ul. Toate zonele sunt `normal` si `alerts` e gol pana vin citiri pe `POST /api/sensor`.
 - **Metrici:** sunt de umplutura (`exit_rate_ppm` = 0, acceptare fixa 12%). Nu le folositi drept rezultat.
@@ -56,7 +57,8 @@ Pentru Dev B (pagina `/p`), in ordine:
    {"attendee_id": "a_7f3c", "age_band": "18+", "opt_in": true, "zone_id": null}
    ```
 
-   - `opt_in` e **campul nostru**, contractul #5 nu il are. Fara `"opt_in": true`, telefonul nu primeste nicio oferta (regula 3). Pagina il trimite doar dupa un „Da” explicit.
+   - Fara `"opt_in": true`, telefonul nu primeste nicio oferta (regula 3). Pagina il trimite doar dupa un „Da” explicit.
+   - `opt_in` si corpul de join sunt in `shared/contracts.md` (#5) din 12:55.
    - `zone_id` vine din QR, daca QR-ul numeste o zona. Telefoanele fara zona (QR-ul de pe proiector) sunt tratate ca fiind in zona fierbinte, ca juratii sa primeasca boost-ul in demo.
    - Un join repetat cu acelasi id (reload) e permis. `age_band` ramane cel de la primul join, ca sa nu poata fi relaxat pentru alcool (regula 4); `opt_in` se poate schimba oricand.
 2. **Socket.** Telefonul deschide `WS /ws/attendee/{id}`. Fara join, handshake-ul e refuzat. Mesajele vin de la server, telefonul nu trimite nimic pe socket:
@@ -64,6 +66,8 @@ Pentru Dev B (pagina `/p`), in ordine:
    - `{"type": "boost", "boost": {...}}` cand pleaca o oferta, cu campurile `id, type, to_zone, to_zone_name, reward {label, value_lei}, expires_t, expires_clock, text`. **Nu** contine `reason`, procente sau tinte (regula 5); `text` e un singur template neutru: „2 la 1 la limonada la Bar est. Valabil pana la 20:15.”
    - `{"type": "boost_end", "boost_id", "text": "Oferta s-a incheiat."}` cand oferta expira sau zona tinta intra in warning (regula 1).
 3. **Evenimente.** `POST /api/event` cu `{"attendee_id", "type", "boost_id"}`; la `checkin` si `leave` e nevoie de `zone_id`; la claim, optional, `code`. Raspunsul e `{"ok": true, "flags": [...]}` sau `{"ok": false, "reason": ...}`. Motivele de refuz: `not_offered`, `ended`, `not_accepted`, `not_verified` (anti-frauda, cu `flags`), `full`, `zone_required`, `boost_required`.
+
+**De unde vin ofertele.** Telefoanele primesc doar boost-urile trimise explicit lor: boost-ul de test din `POST /api/control` acum, balancer-ul mai tarziu (prin `Phones.add_phone_boost`). Boost-urile mock automate raman doar pe `/ops`: la viteza 60 vin la 30 s reale, iar pe telefoane ar consuma cele 3 oferte din regula 3 in primul minut al demo-ului. Asa, prezentatorul alege momentul.
 
 Ce verifica serverul:
 
@@ -77,8 +81,20 @@ Ce verifica serverul:
 
 - **`ts` il pune serverul** (timpul simularii), iar cel trimis de telefon e ignorat. Telefonul nu stie timpul simularii, iar un `ts` ales de client ar lasa un trisor sa-si falsifice timpii de mers.
 - **Anti-frauda:** `FraudDetector` din `vision/` vede toate evenimentele valide. Flag-urile din reguli refuza claim-ul; `unusual_pattern` doar marcheaza (modelul nu e antrenat inca, `fit_model` nu e apelat). Zonele mock au acum `neighbors` (timpi de mers), deci `too_fast` merge: de la `bar_main_1` la `bar_east_2` sunt 180 s pe jos, deci un claim mai devreme de 90 s simulate (1,5 s reale la viteza 60) e refuzat. In demo: accept, cateva secunde, apoi claim.
-- **Ce vede /ops:** telefoanele se aduna la `targets` (oferte trimise) si la `claimed`, `moved_total`, `sponsor_visits`, `reward_cost_lei` (claim-uri verificate). Un **accept** nu are camp in contractul #4, deci nu se vede pe `/ops` pana la claim. Pentru criteriul 4 („il accepta, iar /ops se actualizeaza”) propun un camp `accepted` pe Boost; e o schimbare de contract, de hotarat cu Dev B.
-- **Masurat pe uvicorn real** cu un telefon simulat (HTTP + WebSocket pe 127.0.0.1): boost-ul a venit la 0,44 s de la deschiderea paginii, accept si claim au trecut, iar `/ops` a aratat 121 de tinte si claim-ul in plus. In log-ul serverului au fost doar `200 OK`. Nu e testat inca prin tunel si nici pe un telefon real.
+- **Ce vede /ops:** telefoanele se aduna in `State` la `targets` (oferte trimise), `accepted` (camp nou pe Boost, in contractul #4 din 12:55) si la `claimed`, `moved_total`, `sponsor_visits`, `reward_cost_lei` (claim-uri verificate). Un accept se vede deci pe `/ops` la urmatorul tick (≤ 0,5 s), cum cere criteriul 4.
+
+## POST /api/control (doar de pe laptop)
+
+| Corp | Ce face | Raspuns |
+|---|---|---|
+| `{"action": "test_boost"}` | un boost `bar_main_1` → `bar_east_2`, 15 min simulate, fara alcool, pentru telefoanele deschise; pleaca la urmatorul tick (≤ 0,5 s) | `{"ok": true, "boost_id": "b_test_01", "waiting_phones": 3}` sau `{"ok": false, "reason": "target_blocked"}` cand `bar_east_2` e in warning (regula 1) |
+| `{"action": "reset"}` | aceeasi seara de la `t = 0` (seed 42): seara mock, ofertele, limitele din regula 3, istoricul anti-frauda, tier-urile si alertele. Ofertele deschise primesc `boost_end`; telefoanele raman intrate si conectate, nimeni nu scaneaza din nou | `{"ok": true, "t": 0, "clock": "20:00"}` |
+
+- `waiting_phones` = cate telefoane deschise o pot primi acum. **Regula 3 ramane dura:** un telefon care a primit o oferta in ultimele 30 de minute simulate (30 s reale la viteza 60) sau care a primit deja 3 nu o primeste. Pentru demo: reset, juratii intra, apoi boost de test.
+- Dupa reset, `t` din `State` coboara la 0: graficele din `/ops` trebuie sa suporte un `t` care scade.
+- Id-urile boost-urilor de test (`b_test_01`, `b_test_02`, ...) nu se refolosesc dupa reset, ca pagina telefonului sa nu confunde o oferta noua cu una veche.
+- **Doar de pe laptop:** quick tunnel-ul expune tot `:8000` (inclusiv `/docs`, cu butoane), deci un jurat ar putea apasa reset sau trimite citiri false. `/api/control` si `/api/sensor` refuza cu 403 cererile care au antetele puse de Cloudflare (`cf-connecting-ip`, `cf-ray`). Nu verificam `x-forwarded-for`, pentru ca il pune si un proxy Next.js de pe laptop. E testat cu antetele simulate, nu prin cloudflared real.
+- **Masurat pe uvicorn real** cu un telefon simulat (HTTP + WebSocket pe 127.0.0.1): reset, join, boost de test, iar oferta a ajuns pe telefon la **0,22 s** de la declansare (criteriul 4 cere ≤ 5 s). Dupa accept, `/ops` a aratat `(targets, accepted, claimed)` = (1, 1, 0), iar dupa claim (1, 1, 1). Un reset cu antet `cf-ray` a primit 403. In log nu au fost erori. Nu e testat inca prin cloudflared si nici pe un telefon real.
 
 ## 127.0.0.1, nu localhost (Windows)
 

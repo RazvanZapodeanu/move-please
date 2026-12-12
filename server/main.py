@@ -11,7 +11,7 @@ import contextlib
 import json
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -23,6 +23,15 @@ SEND_TIMEOUT_S = 0.4  # a page slower than this is dropped, so it cannot hold ba
 MAX_ATTENDEES = 5000  # the tunnel is public: cap what anyone can make us keep in memory
 ATTENDEE_ID = r"^[A-Za-z0-9_-]{1,64}$"  # anonymous, generated on the phone (contract #5)
 AgeBand = Literal["<16", "16-17", "18+"]
+# The quick tunnel exposes all of :8000, so jurors' phones could reach /docs and its buttons.
+# Cloudflare adds these headers to every request that comes through it; ops-only endpoints
+# refuse such requests. (Not x-forwarded-for: a Next.js proxy on the laptop adds that one too.)
+TUNNEL_HEADERS = ("cf-connecting-ip", "cf-ray")
+
+
+def ops_only(request: Request):
+    if any(h in request.headers for h in TUNNEL_HEADERS):
+        raise HTTPException(403, "ops only: not through the tunnel")
 
 
 class SensorReading(BaseModel):
@@ -65,6 +74,15 @@ class AttendeeEvent(BaseModel):
     code: str | None = Field(None, max_length=64)
 
 
+class Control(BaseModel):
+    """POST /api/control. reset = the mock evening starts again (offers, offer limits, tiers and
+    alerts too); test_boost = a boost for the open phones now. play/pause/speed/scenario/balancer
+    come with the sim."""
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["reset", "test_boost"]
+
+
 async def send_or_fail(ws, text):
     try:
         await asyncio.wait_for(ws.send_text(text), SEND_TIMEOUT_S)
@@ -88,8 +106,24 @@ class Hub:
         self.phones = Phones(self.evening.zones)
         self.state = self.build_state()
 
+    def base_state(self):
+        """The evening's State plus the boosts meant for phones, before the phones are counted in."""
+        state = self.evening.state(tiers=self.tiers, alerts=self.alerts)
+        state["boosts"] += self.phones.state_boosts(state["t"], self.tiers)
+        return state
+
     def build_state(self):
-        return self.phones.overlay(self.evening.state(tiers=self.tiers, alerts=self.alerts))
+        return self.phones.overlay(self.base_state())
+
+    def reset(self):
+        """POST /api/control reset: the same deterministic evening from t = 0 (seed 42).
+        Tiers and alerts go too: with t back at 0, the old engines would see time run backwards."""
+        self.evening = MockEvening()
+        self.engines.clear()
+        self.tiers.clear()
+        self.alerts.clear()
+        self.phones.reset()
+        self.state = self.build_state()
 
     def on_reading(self, reading):
         """POST /api/sensor, as in vision/README.md: TierEngine -> zone tier + Alert."""
@@ -106,7 +140,7 @@ class Hub:
 
     async def tick(self):
         self.evening.step()
-        base = self.evening.state(tiers=self.tiers, alerts=self.alerts)
+        base = self.base_state()
         to_phones = {}  # attendee_id -> messages, sent in order on that phone's socket
         for attendee_id, message in self.phones.plan(base):
             to_phones.setdefault(attendee_id, []).append(message)
@@ -161,9 +195,24 @@ def create_app():
         return hub.state
 
     @app.post("/api/sensor")
-    async def sensor(reading: SensorReading):
+    async def sensor(reading: SensorReading, request: Request):
+        ops_only(request)
         # The new tier and alert reach /ws/dashboard with the next tick (<= 0.5 s).
         return {"tier": hub.on_reading(reading.model_dump())}
+
+    @app.post("/api/control")
+    async def control(cmd: Control, request: Request):
+        ops_only(request)
+        if cmd.action == "reset":
+            hub.reset()
+            return {"ok": True, "t": hub.evening.t, "clock": hub.state["clock"]}
+        t = hub.evening.t
+        boost, reason = hub.phones.create_test_boost(t, hub.tiers)
+        if boost is None:
+            return {"ok": False, "reason": reason}
+        # Offers go out with the next tick (<= 0.5 s). Phones that had an offer in the last
+        # 30 simulated minutes (30 real seconds at speed 60) or 3 already wait (rule 3).
+        return {"ok": True, "boost_id": boost["id"], "waiting_phones": hub.phones.waiting_phones(boost, t)}
 
     zone_ids = {z["id"] for z in hub.evening.zones}
 

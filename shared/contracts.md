@@ -58,10 +58,12 @@ Conventii: `t` = secunde de la inceputul serii simulate, `clock` = ora afisata; 
 {
   "id": "b_0142", "type": "flash", "from_zones": ["bar_main_1"], "to_zone": "bar_east_2",
   "reward": {"label": "2 la 1 la limonada", "value_lei": 15, "sponsor_id": "sp_drinks", "alcohol": false},
-  "starts_t": 8460, "expires_t": 9360, "targets": 340, "max_claims": 300, "claimed": 0,
+  "starts_t": 8460, "expires_t": 9360, "targets": 340, "max_claims": 300, "accepted": 0, "claimed": 0,
   "status": "active", "reason": "bar_main_1 la 92%, bar_east_2 la 38%, 3 min de mers"
 }
 ```
+
+`targets` = cui i s-a trimis oferta, `accepted` = cati au acceptat, `claimed` = cati au revendicat la zona tinta (vizite verificate); oameni simulati si telefoane reale, adunati.
 
 `type`: info, flash, partner, raffle, order\_route, arrival\_slot, exit\_slot, ops.
 
@@ -73,6 +75,14 @@ Conventii: `t` = secunde de la inceputul serii simulate, `clock` = ora afisata; 
 ```
 
 `type`: join, accept, decline, claim, checkin, leave. `attendee_id` e anonim, generat pe telefon. `age_band`: "<16", "16-17", "18+".
+
+Join (telefon catre backend, `POST /api/join`, din QR):
+
+```json
+{"attendee_id": "a_7f3c", "age_band": "18+", "opt_in": true, "zone_id": null}
+```
+
+`opt_in`: `true` doar dupa un „Da” explicit pe pagina; daca lipseste, e `false` si telefonul nu primeste oferte (regula 3). `zone_id` vine din QR, daca QR-ul numeste o zona, altfel `null`. Un join repetat cu acelasi id (reload) pastreaza `age_band` de la primul join (regula 4); `opt_in` se poate schimba oricand.
 
 ### 6. Alerta (safety catre dashboard)
 
@@ -97,8 +107,12 @@ Conventii: `t` = secunde de la inceputul serii simulate, `clock` = ora afisata; 
 | GET | /api/state | ultima stare |
 | WS | /ws/dashboard | starea, de 2 ori pe secunda |
 | WS | /ws/attendee/{id} | boost-urile unui participant |
-| POST | /api/join | participant nou, din QR |
+| POST | /api/join | participant nou, din QR (corpul e la #5, cu `opt_in`) |
 | POST | /api/event | accept, decline, claim, checkin |
 | POST | /api/sensor | citire de la CV sau alta sursa |
 | POST | /api/control | play, pauza, viteza, scenariu, balancer pornit sau oprit |
 | POST | /api/ack/{alert\_id} | omul confirma o alerta |
+
+### Schimbari dupa 10:30
+
+- Sambata 12:55 (Dev C/Dev D, aprobat de Razvan): `accepted` pe Boost (#4), ca un accept sa se vada pe `/ops` (criteriul 4); `opt_in` in corpul lui `POST /api/join` (#5), ca ofertele sa plece doar la cine a spus „Da” (regula 3). Formatul mesajelor de pe `/ws/attendee/{id}` si al lui `POST /api/control` e in `server/README.md`.

@@ -1,4 +1,5 @@
-"""Phone flow: POST /api/join, WS /ws/attendee/{id}, POST /api/event (+ FraudDetector).
+"""Phone flow: POST /api/join, WS /ws/attendee/{id}, POST /api/event (+ FraudDetector),
+and POST /api/control (reset, test boost).
 
 Unit tests drive Phones with hand-made States (fast, deterministic) for hard rules 1-5;
 the endpoint tests at the end run the real app, ticks included (criterion 4 rehearsal).
@@ -17,6 +18,8 @@ PUBLIC_KEYS = {"id", "type", "to_zone", "to_zone_name", "reward", "expires_t", "
 DANGER = ["pericol", "aglomer", "alert", "risc", "evacu", "urgen", "critical", "warning", "densit", "%"]
 METRICS = {"peak_density": 0, "minutes_over_4": 0, "avg_wait_bar_s": 0, "exit_rate_ppm": 0,
            "moved_total": 0, "reward_cost_lei": 0, "sponsor_visits": 0, "accept_rate": 0.12}
+SENSOR_WARNING = {"zone_id": "bar_east_2", "source": "cv", "count": 2250, "density": 4.5,
+                  "speed_var": 0.001, "pressure": 0.0045, "confidence": 0.8}
 
 
 def boost(bid="b_0001", alcohol=False, targets=120, expires_t=900, max_claims=100, claimed=0):
@@ -24,7 +27,8 @@ def boost(bid="b_0001", alcohol=False, targets=120, expires_t=900, max_claims=10
             "reward": {"label": "2 la 1 la limonada", "value_lei": 15, "sponsor_id": "sp_drinks",
                        "alcohol": alcohol},
             "starts_t": 0, "expires_t": expires_t, "targets": targets, "max_claims": max_claims,
-            "claimed": claimed, "status": "active", "reason": "bar_main_1 la 92%, bar_east_2 la 38%"}
+            "accepted": 0, "claimed": claimed, "status": "active",
+            "reason": "bar_main_1 la 92%, bar_east_2 la 38%"}
 
 
 def state(t, boosts, people=1000):
@@ -39,6 +43,13 @@ def phones(*attendees):
         ph.join({"attendee_id": aid, "age_band": age, "opt_in": opt_in, "zone_id": zone}, 0)
         ph.sockets[aid] = object()
     return ph
+
+
+def plan(ph, t, boosts, people=1000):
+    """One tick with these boosts registered for phones (as the test boost or the balancer would)."""
+    for b in boosts:
+        ph.add_phone_boost(b)
+    return ph.plan(state(t, boosts, people))
 
 
 def offered(messages):
@@ -56,7 +67,7 @@ ADULT = ("a_1", "18+", True, "bar_main_1")
 
 def test_offer_is_neutral_and_has_no_ops_data():
     """Rule 5: reward, place and time only; no reason, loads or targets."""
-    msgs = phones(ADULT).plan(state(0, [boost()]))
+    msgs = plan(phones(ADULT), 0, [boost()])
     assert offered(msgs) == [("a_1", "b_0001")]
     view = msgs[0][1]["boost"]
     assert set(view) == PUBLIC_KEYS
@@ -65,17 +76,23 @@ def test_offer_is_neutral_and_has_no_ops_data():
     assert not [w for w in DANGER if w in low]
 
 
+def test_the_mock_evenings_own_boosts_never_reach_phones():
+    """At speed 60 they would use up rule 3's 3 offers in the first real minute of the demo."""
+    ph = phones(ADULT)
+    assert offered(ph.plan(state(0, [boost()]))) == []  # in the State, but not registered for phones
+
+
 def test_no_offer_without_opt_in():
-    assert offered(phones(("a_1", "18+", False, "bar_main_1")).plan(state(0, [boost()]))) == []
+    assert offered(plan(phones(("a_1", "18+", False, "bar_main_1")), 0, [boost()])) == []
 
 
 def test_offer_waits_for_the_page_to_be_open():
     ph = phones(ADULT)
     del ph.sockets["a_1"]
-    assert offered(ph.plan(state(0, [boost()]))) == []
+    assert offered(plan(ph, 0, [boost()])) == []
     ph.sockets["a_1"] = object()
-    assert offered(ph.plan(state(30, [boost()]))) == [("a_1", "b_0001")]
-    assert offered(ph.plan(state(60, [boost()]))) == []  # once per boost
+    assert offered(plan(ph, 30, [boost()])) == [("a_1", "b_0001")]
+    assert offered(plan(ph, 60, [boost()])) == []  # once per boost
 
 
 def test_at_most_3_offers_30_minutes_apart():
@@ -83,28 +100,28 @@ def test_at_most_3_offers_30_minutes_apart():
     ph = phones(ADULT)
     got = []
     for t, bid in [(0, "b_1"), (600, "b_2"), (1800, "b_3"), (3600, "b_4"), (5400, "b_5")]:
-        got += offered(ph.plan(state(t, [boost(bid, expires_t=t + 900)])))
+        got += offered(plan(ph, t, [boost(bid, expires_t=t + 900)]))
     assert got == [("a_1", "b_1"), ("a_1", "b_3"), ("a_1", "b_4")]  # b_2 too soon, b_5 over 3
 
 
 def test_alcohol_only_for_adults_and_nothing_targeted_under_16():
     """Rule 4."""
     people = [("a_adult", "18+", True, None), ("a_teen", "16-17", True, None), ("a_kid", "<16", True, None)]
-    assert offered(phones(*people).plan(state(0, [boost(alcohol=True)]))) == [("a_adult", "b_0001")]
-    assert offered(phones(*people).plan(state(0, [boost()]))) == [("a_adult", "b_0001"), ("a_teen", "b_0001")]
+    assert offered(plan(phones(*people), 0, [boost(alcohol=True)])) == [("a_adult", "b_0001")]
+    assert offered(plan(phones(*people), 0, [boost()])) == [("a_adult", "b_0001"), ("a_teen", "b_0001")]
 
 
 def test_age_band_cannot_be_loosened_but_opt_out_works():
     ph = phones(("a_1", "16-17", True, None))
     r = ph.join({"attendee_id": "a_1", "age_band": "18+", "opt_in": False, "zone_id": None}, 30)
     assert r["age_band"] == "16-17" and r["opt_in"] is False
-    assert offered(ph.plan(state(60, [boost()]))) == []
+    assert offered(plan(ph, 60, [boost()])) == []
 
 
 def test_offers_stay_within_20_percent_of_the_zone():
     """Rule 2: 650 people -> 130 may be targeted; the boost already targets 120 -> 10 phones."""
     ph = phones(*[(f"a_{i}", "18+", True, "bar_main_1") for i in range(15)])
-    msgs = ph.plan(state(0, [boost(targets=120)], people=650))
+    msgs = plan(ph, 0, [boost(targets=120)], people=650)
     assert len(offered(msgs)) == 10
     shown = ph.overlay(state(0, [boost(targets=120)], people=650))["boosts"][0]
     assert shown["targets"] == 130 <= 0.2 * 650
@@ -113,24 +130,80 @@ def test_offers_stay_within_20_percent_of_the_zone():
 def test_only_phones_in_the_source_zone_or_without_a_zone():
     ph = phones(("a_here", "18+", True, "bar_main_1"), ("a_there", "18+", True, "stage_2"),
                 ("a_qr", "18+", True, None))
-    assert offered(ph.plan(state(0, [boost()]))) == [("a_here", "b_0001"), ("a_qr", "b_0001")]
+    assert offered(plan(ph, 0, [boost()])) == [("a_here", "b_0001"), ("a_qr", "b_0001")]
+
+
+# ------------------------------------------------------------------ test boost + reset
+
+def test_test_boost_is_refused_towards_a_zone_in_warning():
+    """Rule 1."""
+    ph = phones(ADULT)
+    b, reason = ph.create_test_boost(100, {"bar_east_2": "warning"})
+    assert b is None and reason == "target_blocked"
+    b, reason = ph.create_test_boost(100, {"bar_east_2": "advisory"})
+    assert reason is None and b["id"] == "b_test_01" and b["expires_t"] == 100 + 900
+    assert b["targets"] == 0 and b["reward"]["alcohol"] is False
+
+
+def test_test_boost_is_in_the_state_only_while_active_and_unblocked():
+    ph = phones(ADULT)
+    b, _ = ph.create_test_boost(100, {})
+    assert [x["id"] for x in ph.state_boosts(100, {})] == [b["id"]]
+    assert ph.state_boosts(100, {"bar_east_2": "critical"}) == []  # rule 1
+    assert ph.state_boosts(1000, {}) == []                         # expired
+    assert ph.waiting_phones(b, 100) == 1
+
+
+def test_reset_ends_open_offers_and_clears_the_limits():
+    ph = phones(ADULT)
+    for t, bid in [(0, "b_1"), (1800, "b_2"), (3600, "b_3")]:
+        plan(ph, t, [boost(bid, expires_t=t + 900)])
+    assert offered(plan(ph, 5400, [boost("b_4", expires_t=6300)])) == []  # rule 3: 3 already
+    plan(ph, 3700, [boost("b_3", expires_t=4500)])  # b_3 still open on the phone
+    ph.reset()
+    msgs = plan(ph, 0, [boost("b_new")])
+    assert ("a_1", {"type": "boost_end", "boost_id": "b_3", "text": "Oferta s-a incheiat."}) in msgs
+    assert offered(msgs) == [("a_1", "b_new")]  # a new evening: limits start again
+    assert ph.attendees["a_1"].opt_in  # still joined, no new scan
+
+
+def test_reset_starts_a_new_anti_fraud_history():
+    """With t back at 0, an old claim at t = 3600 would make the next move look impossible."""
+    def evening_with_a_claim():
+        ph = phones(ADULT)
+        plan(ph, 3000, [boost("b_1", expires_t=4000)])
+        ph.event(ev("a_1", "accept", "b_1"), 3000)
+        assert ph.event(ev("a_1", "claim", "b_1"), 3600)["ok"]  # now at bar_east_2
+        return ph
+
+    kept = evening_with_a_claim()  # t goes back to 0 but the history stays
+    assert kept.event(ev("a_1", "checkin", None, zone_id="bar_main_1"), 0)["flags"] == ["impossible_travel"]
+
+    ph = evening_with_a_claim()
+    ph.reset()
+    assert ph.event(ev("a_1", "checkin", None, zone_id="bar_main_1"), 0) == {"ok": True, "flags": []}
+    plan(ph, 0, [boost("b_2")])
+    ph.event(ev("a_1", "accept", "b_2"), 0)
+    assert ph.event(ev("a_1", "claim", "b_2"), 150) == {"ok": True, "flags": []}
 
 
 # ------------------------------------------------------------------ events + anti-fraud
 
-def test_accept_then_claim_after_walking():
+def test_accept_then_claim_too_soon_is_refused():
     ph = phones(ADULT)
-    ph.plan(state(0, [boost()]))
+    plan(ph, 0, [boost()])
     assert ph.event(ev("a_1", "accept"), 0)["ok"]
     # bar_main_1 -> bar_east_2 is 180 s on foot; a claim before half of it is too fast
     r = ph.event(ev("a_1", "claim"), 60)
     assert r == {"ok": False, "reason": "not_verified", "flags": ["too_fast"]}
 
 
-def test_claim_after_the_walk_counts_once():
+def test_claim_after_the_walk_counts_once_and_ops_sees_it():
     ph = phones(ADULT)
-    ph.plan(state(0, [boost()]))
+    plan(ph, 0, [boost()])
     ph.event(ev("a_1", "accept"), 0)
+    s = ph.overlay(state(10, [boost()]))
+    assert s["boosts"][0]["accepted"] == 1 and s["boosts"][0]["claimed"] == 0
     assert ph.event(ev("a_1", "claim"), 150) == {"ok": True, "flags": []}
     again = ph.event(ev("a_1", "claim"), 160)
     assert again["ok"] is False and "duplicate" in again["flags"]
@@ -140,10 +213,18 @@ def test_claim_after_the_walk_counts_once():
     assert s["metrics"]["reward_cost_lei"] == 3
 
 
+def test_accepting_twice_counts_once():
+    ph = phones(ADULT)
+    plan(ph, 0, [boost()])
+    ph.event(ev("a_1", "accept"), 0)
+    ph.event(ev("a_1", "accept"), 30)
+    assert ph.overlay(state(30, [boost()]))["boosts"][0]["accepted"] == 1
+
+
 def test_the_phone_cannot_choose_its_own_time():
     """ts in the request is ignored: a cheater sending ts = 10^6 is still too fast."""
     ph = phones(ADULT)
-    ph.plan(state(0, [boost()]))
+    plan(ph, 0, [boost()])
     ph.event(ev("a_1", "accept", ts=0), 0)
     assert "too_fast" in ph.event(ev("a_1", "claim", ts=10**6), 30)["flags"]
 
@@ -156,7 +237,7 @@ def test_the_phone_cannot_choose_its_own_time():
 def test_refused_events(kind, setup, reason):
     ph = phones(ADULT)
     claimed = 100 if "full" in setup else 0
-    ph.plan(state(0, [boost(claimed=claimed)]))
+    plan(ph, 0, [boost(claimed=claimed)])
     if "accept" in setup:
         ph.event(ev("a_1", "accept"), 0)
     bid = "b_other" if "other" in setup else "b_0001"
@@ -165,7 +246,7 @@ def test_refused_events(kind, setup, reason):
 
 def test_decline_and_checkin():
     ph = phones(ADULT)
-    ph.plan(state(0, [boost()]))
+    plan(ph, 0, [boost()])
     assert ph.event(ev("a_1", "decline"), 10)["ok"]
     assert ph.event(ev("a_1", "checkin", None, zone_id="stage_main"), 400)["ok"]
     assert ph.attendees["a_1"].zone_id == "stage_main"
@@ -173,9 +254,9 @@ def test_decline_and_checkin():
 
 
 def test_ended_boost_tells_the_phone_and_refuses_accepts():
-    """Rule 1: the State drops a boost whose target zone is in warning; phones are told."""
+    """Rule 1: a boost whose target zone is in warning leaves the State; phones are told."""
     ph = phones(ADULT)
-    ph.plan(state(0, [boost()]))
+    plan(ph, 0, [boost()])
     msgs = ph.plan(state(30, []))
     assert msgs == [("a_1", {"type": "boost_end", "boost_id": "b_0001", "text": "Oferta s-a incheiat."})]
     assert ph.event(ev("a_1", "accept"), 30) == {"ok": False, "reason": "ended"}
@@ -186,6 +267,14 @@ def test_ended_boost_tells_the_phone_and_refuses_accepts():
 def join(client, aid="a_1", **body):
     return client.post("/api/join", json=dict({"attendee_id": aid, "age_band": "18+", "opt_in": True,
                                               "zone_id": "bar_main_1"}, **body))
+
+
+def control(client, action, **headers):
+    return client.post("/api/control", json={"action": action}, headers=headers)
+
+
+def post_event(client, kind, bid, aid="a_1"):
+    return client.post("/api/event", json={"attendee_id": aid, "type": kind, "boost_id": bid}).json()
 
 
 def next_message(ws, kind, max_messages=20):
@@ -201,6 +290,14 @@ def wait_sim(client, t):
     while client.app.state.hub.evening.t < t:
         assert time.monotonic() < deadline
         time.sleep(0.05)
+
+
+def state_after(ops, t):
+    """The first State on the dashboard socket built after simulated time t."""
+    while True:
+        s = ops.receive_json()
+        if s["t"] > t:
+            return s
 
 
 @pytest.mark.parametrize("body", [
@@ -226,52 +323,86 @@ def test_unknown_attendee_cannot_send_events_or_open_the_socket():
                 ws.receive_json()
 
 
-def test_phone_gets_the_boost_accepts_claims_and_ops_sees_it():
-    """Criterion 4 rehearsal: join from the QR, boost in <= 5 s, accept, /ops updates."""
+def test_ops_endpoints_refuse_requests_through_the_tunnel():
+    with TestClient(create_app()) as client:
+        for headers in ({"cf-ray": "8f1c2d3e4f5a6b7c-OTP"}, {"cf-connecting-ip": "203.0.113.7"}):
+            assert control(client, "reset", **headers).status_code == 403
+            r = client.post("/api/sensor", json=dict(SENSOR_WARNING, ts=0), headers=headers)
+            assert r.status_code == 403
+        assert control(client, "reset").status_code == 200   # from the laptop itself
+        assert control(client, "explode").status_code == 422
+
+
+def test_criterion_4_test_boost_reaches_the_phone_and_ops_sees_accept_and_claim():
+    """Join from the QR, trigger, boost on the phone in <= 5 s, accept and claim show on /ops."""
     with TestClient(create_app()) as client:
         hub = client.app.state.hub
-        assert join(client).json()["ok"]
+        assert join(client, zone_id=None).json()["ok"]  # the QR on the projector names no zone
         with client.websocket_connect("/ws/attendee/a_1") as phone, \
                 client.websocket_connect("/ws/dashboard") as ops:
             assert phone.receive_json()["type"] == "hello"
             start = time.monotonic()
+            r = control(client, "test_boost").json()
+            assert r == {"ok": True, "boost_id": "b_test_01", "waiting_phones": 1}
             offer = next_message(phone, "boost")["boost"]
-            assert time.monotonic() - start <= 5.0
-            assert set(offer) == PUBLIC_KEYS
+            assert time.monotonic() - start <= 5.0 and offer["id"] == "b_test_01"
 
             accept_t = hub.evening.t
-            r = client.post("/api/event", json={"attendee_id": "a_1", "type": "accept", "boost_id": offer["id"]})
-            assert r.json() == {"ok": True, "flags": []}
-            wait_sim(client, accept_t + 120)  # 180 s walk: anything under 90 s would be too fast
-            r = client.post("/api/event", json={"attendee_id": "a_1", "type": "claim", "boost_id": offer["id"]})
-            assert r.json() == {"ok": True, "flags": []}
+            assert post_event(client, "accept", offer["id"]) == {"ok": True, "flags": []}
+            [b] = [b for b in state_after(ops, accept_t)["boosts"] if b["id"] == offer["id"]]
+            assert (b["targets"], b["accepted"], b["claimed"]) == (1, 1, 0)
 
+            wait_sim(client, accept_t + 120)  # the walk is 180 s: under 90 s would be too fast
+            assert post_event(client, "claim", offer["id"]) == {"ok": True, "flags": []}
             claim_t = hub.evening.t
-            while True:  # the next State built after the claim
-                s = ops.receive_json()
-                if s["t"] > claim_t:
-                    break
-    [shown] = [b for b in s["boosts"] if b["id"] == offer["id"]]
-    assert shown["targets"] == 120 + 1          # the phone counts as one more person offered
-    assert hub.phones.claims[offer["id"]] == 1
-    assert s["metrics"]["sponsor_visits"] >= 1
+            s = state_after(ops, claim_t)
+    [b] = [b for b in s["boosts"] if b["id"] == offer["id"]]
+    assert (b["targets"], b["accepted"], b["claimed"]) == (1, 1, 1)
 
 
-def test_warning_on_the_target_zone_ends_the_offer_on_the_phone():
-    """Rule 1 end to end: sensor -> warning on bar_east_2 -> boost_end on the phone."""
+def test_second_test_boost_waits_for_rule_3():
     with TestClient(create_app()) as client:
         join(client)
         with client.websocket_connect("/ws/attendee/a_1") as phone:
             phone.receive_json()
+            control(client, "test_boost")
+            next_message(phone, "boost")
+            r = control(client, "test_boost").json()  # seconds later: < 30 simulated minutes
+    assert r["ok"] and r["waiting_phones"] == 0
+
+
+def test_warning_on_the_target_zone_ends_the_test_boost_on_the_phone():
+    """Rule 1 end to end: sensor -> warning on bar_east_2 -> boost_end; new test boosts refused."""
+    with TestClient(create_app()) as client:
+        join(client)
+        with client.websocket_connect("/ws/attendee/a_1") as phone:
+            phone.receive_json()
+            control(client, "test_boost")
             offer = next_message(phone, "boost")["boost"]
-            t = client.app.state.hub.evening.t
-            client.post("/api/sensor", json={"zone_id": "bar_east_2", "ts": t, "source": "cv", "count": 2250,
-                                             "density": 4.5, "speed_var": 0.001, "pressure": 0.0045,
-                                             "confidence": 0.8})
-            end = next_message(phone, "boost_end")
-            assert end["boost_id"] == offer["id"]
-        r = client.post("/api/event", json={"attendee_id": "a_1", "type": "accept", "boost_id": offer["id"]})
-        assert r.json() == {"ok": False, "reason": "ended"}
+            client.post("/api/sensor", json=dict(SENSOR_WARNING, ts=client.app.state.hub.evening.t))
+            assert next_message(phone, "boost_end")["boost_id"] == offer["id"]
+        assert post_event(client, "accept", offer["id"]) == {"ok": False, "reason": "ended"}
+        assert control(client, "test_boost").json() == {"ok": False, "reason": "target_blocked"}
+
+
+def test_reset_restarts_the_evening_for_ops_and_phones():
+    with TestClient(create_app()) as client:
+        hub = client.app.state.hub
+        join(client)
+        with client.websocket_connect("/ws/attendee/a_1") as phone:
+            phone.receive_json()
+            control(client, "test_boost")
+            first = next_message(phone, "boost")["boost"]
+            client.post("/api/sensor", json=dict(SENSOR_WARNING, zone_id="stage_main", ts=hub.evening.t))
+            wait_sim(client, 600)
+            assert hub.alerts and hub.tiers
+            r = control(client, "reset").json()
+            assert r["ok"] and r["t"] == 0 and r["clock"] == "20:00"
+            assert not hub.alerts and not hub.tiers
+            assert next_message(phone, "boost_end")["boost_id"] == first["id"]
+            r = control(client, "test_boost").json()
+            assert r["waiting_phones"] == 1  # limits start again: no 30-minute wait
+            assert next_message(phone, "boost")["boost"]["id"] == "b_test_02"
 
 
 def test_reloaded_page_gets_its_open_offer_back():
@@ -279,8 +410,9 @@ def test_reloaded_page_gets_its_open_offer_back():
         join(client)
         with client.websocket_connect("/ws/attendee/a_1") as phone:
             phone.receive_json()
+            control(client, "test_boost")
             offer = next_message(phone, "boost")["boost"]
-        client.post("/api/event", json={"attendee_id": "a_1", "type": "accept", "boost_id": offer["id"]})
+        post_event(client, "accept", offer["id"])
         assert join(client).status_code == 200  # the reload joins again with the same id
         with client.websocket_connect("/ws/attendee/a_1") as phone:
             hello = phone.receive_json()

@@ -27,7 +27,8 @@ BOOST_EVERY_S = 1800
 BOOST_LEN_S = 900
 BOOST_TARGETS = 120         # 10% of bar_main_1's capacity_plan; rule 2 allows at most 20% of its people
 BOOST_MAX_CLAIMS = 100
-BOOST_CLAIMS = 14           # claims per boost by the end: ~12% of the targets accept (contract #2 accept_rate)
+BOOST_ACCEPTS = 14          # accepts per boost by the end: ~12% of the targets (contract #2 accept_rate)
+BOOST_CLAIMS = 12           # most of those who accept get there and claim
 COST_PER_VISIT_LEI = 3      # contract #7 example
 
 
@@ -101,10 +102,10 @@ def wait_s(zone, load):
     return round(queue * zone["service_s"] / zone["servers"])
 
 
-def boost_claims(index, t):
-    """Claims of mock boost number `index` at time t: they grow linearly while it is active."""
+def boost_progress(total, index, t):
+    """Accepts or claims of mock boost number `index` at time t: linear while it is active."""
     elapsed = t - index * BOOST_EVERY_S
-    return round(BOOST_CLAIMS * min(1.0, max(0.0, elapsed / BOOST_LEN_S)))
+    return round(total * min(1.0, max(0.0, elapsed / BOOST_LEN_S)))
 
 
 class MockEvening:
@@ -160,7 +161,8 @@ class MockEvening:
                        "sponsor_id": "sp_drinks", "alcohol": False},
             "starts_t": start, "expires_t": start + BOOST_LEN_S,
             "targets": BOOST_TARGETS, "max_claims": BOOST_MAX_CLAIMS,
-            "claimed": boost_claims(index, self.t), "status": "active",
+            "accepted": boost_progress(BOOST_ACCEPTS, index, self.t),
+            "claimed": boost_progress(BOOST_CLAIMS, index, self.t), "status": "active",
             "reason": f"{src} la {zones[src]['load']:.0%}, {dst} la {zones[dst]['load']:.0%}",
         }]
 
@@ -170,7 +172,7 @@ class MockEvening:
         zones = [dict(z, tier=tiers.get(z["id"], "normal")) for z in self.zone_states]
         by_id = {z["id"]: z for z in zones}
         bars = [z["wait_s"] for z, cfg in zip(zones, self.zones) if cfg["type"] == "bar"]
-        moved = sum(boost_claims(i, self.t) for i in range(self.t // BOOST_EVERY_S + 1))
+        moved = sum(boost_progress(BOOST_CLAIMS, i, self.t) for i in range(self.t // BOOST_EVERY_S + 1))
         return {
             "t": self.t, "clock": clock(self.t), "seed": SEED, "speed": SPEED,
             "zones": zones,
@@ -184,6 +186,6 @@ class MockEvening:
                 "moved_total": moved,
                 "reward_cost_lei": moved * COST_PER_VISIT_LEI,
                 "sponsor_visits": moved,  # every mock claim is a verified visit
-                "accept_rate": round(BOOST_CLAIMS / BOOST_TARGETS, 2),
+                "accept_rate": round(BOOST_ACCEPTS / BOOST_TARGETS, 2),
             },
         }

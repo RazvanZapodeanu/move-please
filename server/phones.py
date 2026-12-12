@@ -1,10 +1,14 @@
 """Phones: POST /api/join, WS /ws/attendee/{id}, POST /api/event (shared/contracts.md #4, #5).
 
-Every tick, plan() looks at the boosts in the new State: it offers each active boost to the
-connected phones that may get it and tells phones when a boost they hold has ended.
-Hard rules enforced here (CLAUDE.md):
-  1. a boost reaches phones only while its target zone is below warning (the State drops it
-     otherwise): phones then get "boost_end" and accepts are refused
+Phones get only the boosts registered for them with add_phone_boost(): the test boost from
+POST /api/control now, the balancer later. The mock evening's own boosts stay on /ops for the
+simulated crowd: at speed 60 they come every 30 real seconds, and if they went to phones they
+would use up the 3 offers of rule 3 in the first minute of the demo.
+
+Every tick, plan() offers each active phone boost to the connected phones that may get it and
+tells phones when a boost they hold has ended. Hard rules enforced here (CLAUDE.md):
+  1. a phone boost is in the State only while its target zone is below warning: phones then
+     get "boost_end" and accepts are refused; a test boost towards such a zone is refused
   2. phone offers + the boost's own targets stay within 20% of the people in its source zones
   3. at most 3 offers per attendee per evening, 30 simulated minutes apart, opted-in only
   4. no alcohol for "<16" and "16-17"; "<16" get no targeted offer at all (no personalization)
@@ -15,11 +19,23 @@ from dataclasses import dataclass, field
 
 from server.mock_state import COST_PER_VISIT_LEI, clock
 from vision.fraud import FraudDetector
+from vision.tiers import TIER_LEVEL
 
 MAX_OFFERS = 3          # rule 3: per attendee per evening
 MIN_GAP_S = 30 * 60     # rule 3: simulated seconds between two offers
 MAX_SHARE = 0.2         # rule 2: share of a zone's people a boost may target
 MINORS = {"<16", "16-17"}
+
+# Test boost (POST /api/control): the mock's busy bar -> quiet bar, 15 simulated minutes.
+TEST_FROM, TEST_TO = "bar_main_1", "bar_east_2"
+TEST_LEN_S = 900
+TEST_MAX_CLAIMS = 100
+TEST_REWARD = {"label": "2 la 1 la limonada", "value_lei": 15, "sponsor_id": "sp_drinks", "alcohol": False}
+
+
+def blocked(tiers, zone_id):
+    """Rule 1: no one is routed to a zone in warning or critical."""
+    return TIER_LEVEL[tiers.get(zone_id, "normal")] >= TIER_LEVEL["warning"]
 
 
 @dataclass
@@ -46,19 +62,73 @@ def public_view(boost, zone_names):
     }
 
 
+def ended_message(boost_id):
+    return {"type": "boost_end", "boost_id": boost_id, "text": "Oferta s-a incheiat."}
+
+
 class Phones:
     """Attendees, their sockets and their offers. Like Hub, only the event loop touches it."""
 
     def __init__(self, zones):
+        self.zones = zones
         self.zone_names = {z["id"]: z["name"] for z in zones}
-        self.fraud = FraudDetector(zones)
         self.attendees = {}      # attendee_id -> Attendee, in join order (offers go in that order)
         self.sockets = {}        # attendee_id -> WebSocket, only while the page is open
-        self.boosts = {}         # boost_id -> copy of the Boost as last seen in a State
-        self.active = set()      # boost ids active in the last State
+        self._test_seq = 0       # never reset, so a test boost id is unique for the whole run
+        self._new_evening()
+
+    def _new_evening(self):
+        """Everything that belongs to one evening; attendees and sockets stay."""
+        self.fraud = FraudDetector(self.zones)
+        self.phone_boosts = {}    # boost_id -> Boost meant for phones (test boost, later the balancer)
+        self.boosts = {}          # boost_id -> copy of the Boost as last seen in a State
+        self.active = set()       # phone boost ids active in the last State
         self.offered = Counter()  # boost_id -> phones offered
         self.accepts = Counter()  # boost_id -> phones that accepted
         self.claims = Counter()   # boost_id -> verified phone claims
+        self.pending = []         # (attendee_id, message) to send with the next tick
+
+    def reset(self):
+        """POST /api/control reset: a new evening. Open offers end on the phones, and the offer
+        limits and anti-fraud history start again; nobody has to scan the QR again."""
+        for att in self.attendees.values():
+            for bid in att.offers:
+                if bid in self.active and bid not in att.claimed:
+                    self.pending.append((att.id, ended_message(bid)))
+            att.offers.clear()
+            att.accepted.clear()
+            att.claimed.clear()
+        pending = self.pending
+        self._new_evening()
+        self.pending = pending
+
+    # -- boosts for phones ------------------------------------------------------------------
+    def add_phone_boost(self, boost):
+        """Register a Boost (contract #4) to be offered to phones while it is active."""
+        self.phone_boosts[boost["id"]] = dict(boost)
+
+    def create_test_boost(self, t, tiers):
+        """POST /api/control test_boost. Returns (Boost, None) or (None, reason)."""
+        if blocked(tiers, TEST_TO):
+            return None, "target_blocked"  # rule 1
+        self._test_seq += 1
+        boost = {"id": f"b_test_{self._test_seq:02d}", "type": "flash",
+                 "from_zones": [TEST_FROM], "to_zone": TEST_TO, "reward": dict(TEST_REWARD),
+                 "starts_t": t, "expires_t": t + TEST_LEN_S, "targets": 0,
+                 "max_claims": TEST_MAX_CLAIMS, "accepted": 0, "claimed": 0, "status": "active",
+                 "reason": "boost de test, pornit din /ops"}
+        self.add_phone_boost(boost)
+        return boost, None
+
+    def state_boosts(self, t, tiers):
+        """Phone boosts for the State: active ones whose target zone is below warning (rule 1)."""
+        return [dict(b) for b in self.phone_boosts.values()
+                if b["starts_t"] <= t < b["expires_t"] and not blocked(tiers, b["to_zone"])]
+
+    def waiting_phones(self, boost, t):
+        """How many open phones would get this boost now (rules 2 and 3 may still hold some back)."""
+        return sum(1 for att in self.attendees.values()
+                   if att.id in self.sockets and self.eligible(att, boost, t))
 
     # -- POST /api/join ---------------------------------------------------------------------
     def join(self, req, t):
@@ -98,17 +168,17 @@ class Phones:
 
     def plan(self, state):
         """Messages for this tick: [(attendee_id, message)]. Records the offers it makes."""
-        current = {b["id"]: b for b in state["boosts"] if b["status"] == "active"}
+        messages, self.pending = self.pending, []
+        current = {b["id"]: b for b in state["boosts"]
+                   if b["status"] == "active" and b["id"] in self.phone_boosts}
         for bid, b in current.items():
             if bid not in self.boosts:
                 self.fraud.add_boost(dict(b))
             self.boosts[bid] = dict(b)
-        messages = []
         for bid in sorted(self.active - set(current)):  # expired, or target zone in warning
             for att in self.attendees.values():
                 if bid in att.offers and bid not in att.claimed:
-                    messages.append((att.id, {"type": "boost_end", "boost_id": bid,
-                                              "text": "Oferta s-a incheiat."}))
+                    messages.append((att.id, ended_message(bid)))
         self.active = set(current)
 
         people = {z["id"]: z["count"] for z in state["zones"]}
@@ -126,8 +196,9 @@ class Phones:
         return messages
 
     def overlay(self, state):
-        """State for /ops with the phones counted in: targets, claimed and the visit metrics."""
+        """State for /ops with the phones counted in: targets, accepted, claimed, visit metrics."""
         boosts = [dict(b, targets=b["targets"] + self.offered[b["id"]],
+                       accepted=b["accepted"] + self.accepts[b["id"]],
                        claimed=b["claimed"] + self.claims[b["id"]]) for b in state["boosts"]]
         visits = sum(self.claims.values())
         m = state["metrics"]

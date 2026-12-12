@@ -11,7 +11,7 @@ ZONE_KEYS = {"id", "count", "density", "load", "wait_s", "tier", "trend", "press
 METRIC_KEYS = {"peak_density", "minutes_over_4", "avg_wait_bar_s", "exit_rate_ppm",
                "moved_total", "reward_cost_lei", "sponsor_visits", "accept_rate"}
 BOOST_KEYS = {"id", "type", "from_zones", "to_zone", "reward", "starts_t", "expires_t",
-              "targets", "max_claims", "claimed", "status", "reason"}
+              "targets", "max_claims", "accepted", "claimed", "status", "reason"}
 REWARD_KEYS = {"label", "value_lei", "sponsor_id", "alcohol"}
 
 
@@ -26,6 +26,7 @@ def check_state(s):
     assert set(s["metrics"]) == METRIC_KEYS
     for b in s["boosts"]:
         assert set(b) == BOOST_KEYS and set(b["reward"]) == REWARD_KEYS
+        assert b["targets"] >= b["accepted"] >= b["claimed"] >= 0
 
 
 def test_clock_matches_contract_example():
