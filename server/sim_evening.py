@@ -13,6 +13,8 @@ What the server adds (the sim knows nothing about sensors or phones):
   starts_t comes. From there it is offered to the open phones (rules 1-5, server/phones.py) and
   shown on /ops while it is active and its target zone is below warning (rule 1)
 - clock: contract #2 (t = 0 is 20:00); the sim's own clock starts at 18:00
+- reward_cost_lei: claimed x reward.value_lei over the balancer's boosts so far; the sim's own
+  metric counts 1 leu per moved person whatever the reward is worth
 
 Known limit: the evening is computed before it is played, so a sensor tier does not change where
 the sim's crowd goes. Rule 1 still holds for what the server sends: a boost towards a zone in
@@ -20,6 +22,7 @@ warning disappears from the State and from the phones.
 """
 import hashlib
 import json
+from bisect import bisect_right
 import logging
 import time
 
@@ -94,6 +97,11 @@ class SimEvening:
         self.suffix = "" if evening_no == 1 else f"_r{evening_no}"
         self.t = 0
         self._next_boost = 0
+        # Reward spend so far: running sum of claimed x value_lei, by boost start time.
+        self._starts = [b["starts_t"] for b in run["boosts"]]
+        self._spent = [0]
+        for b in run["boosts"]:
+            self._spent.append(self._spent[-1] + b["claimed"] * b["reward"]["value_lei"])
 
     def step(self):
         self.t = min(self.t + STEP_T, self.end_t)  # the evening stops at its last State
@@ -116,6 +124,6 @@ class SimEvening:
         tiers = tiers or {}
         step = self.run["steps"][min(self.t // self.dt, len(self.run["steps"]) - 1)]
         zones = [dict(z, tier=worst_tier(z["tier"], tiers.get(z["id"], "normal"))) for z in step["zones"]]
+        metrics = dict(step["metrics"], reward_cost_lei=self._spent[bisect_right(self._starts, self.t)])
         return {"t": self.t, "clock": clock(self.t), "seed": self.run["seed"], "speed": SPEED,
-                "zones": zones, "boosts": [], "alerts": list(alerts or []),
-                "metrics": dict(step["metrics"])}
+                "zones": zones, "boosts": [], "alerts": list(alerts or []), "metrics": metrics}

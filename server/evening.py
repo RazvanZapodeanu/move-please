@@ -15,7 +15,6 @@ SPEED = 60                  # simulated seconds per real second (the 9 h evening
 TICK_S = 0.5                # real seconds between two States (2 Hz)
 STEP_T = int(SPEED * TICK_S)
 START_CLOCK_S = 20 * 3600   # t = 0 is 20:00 (contract #2: t 8460 -> "22:21")
-COST_PER_VISIT_LEI = 3      # contract #7 example: what a verified phone visit costs the sponsor
 
 # Walking paths (a, b, walk_s, width_m), both ways, used only while the scenario has no
 # `neighbors` (saturday.json has them empty for now). vision.fraud needs walking times for

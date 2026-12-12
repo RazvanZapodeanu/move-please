@@ -247,3 +247,22 @@ def test_phone_page_is_served_from_the_static_export():
         # /ops and /sponsor stay on the laptop (:3000): not through the tunnel
         assert client.get("/ops/").status_code == 404
         assert client.get("/sponsor/").status_code == 404
+
+
+# ------------------------------------------------------------------ reward spend
+
+def test_reward_spend_adds_claims_times_reward_value_as_boosts_start():
+    ev = SimEvening(ZONES, fake_run([sim_boost("b_3_1", 30), sim_boost("b_6_1", 60)]))
+    assert ev.state()["metrics"]["reward_cost_lei"] == 0
+    ev.step()                                                       # t = 30: b_3_1 started
+    assert ev.state()["metrics"]["reward_cost_lei"] == 20 * 5       # claimed x value_lei
+    ev.step()                                                       # t = 60: b_6_1 too
+    assert ev.state()["metrics"]["reward_cost_lei"] == 2 * 20 * 5
+
+
+def test_real_reward_spend_is_claims_times_value_not_one_leu_per_person(run):
+    ev = SimEvening(ZONES, run)
+    ev.t = ev.end_t
+    m = ev.state()["metrics"]
+    assert m["reward_cost_lei"] == sum(b["claimed"] * b["reward"]["value_lei"] for b in run["boosts"])
+    assert m["reward_cost_lei"] == 5 * m["moved_total"]  # every reward of the sim's balancer is worth 5 lei

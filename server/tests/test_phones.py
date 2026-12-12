@@ -210,7 +210,7 @@ def test_claim_after_the_walk_counts_once_and_ops_sees_it():
     s = ph.overlay(state(160, [boost()]))
     assert s["boosts"][0]["claimed"] == 1 and s["boosts"][0]["targets"] == 121
     assert s["metrics"]["moved_total"] == 1 and s["metrics"]["sponsor_visits"] == 1
-    assert s["metrics"]["reward_cost_lei"] == 3
+    assert s["metrics"]["reward_cost_lei"] == 15  # the boost's reward.value_lei, not a flat rate
 
 
 def test_accepting_twice_counts_once():

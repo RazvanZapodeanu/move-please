@@ -14,8 +14,7 @@ import math
 
 import numpy as np
 
-from server.evening import (COST_PER_VISIT_LEI, SEED, SPEED, START_CLOCK_S, STEP_T, TICK_S,  # noqa: F401
-                            clock, load_zones)
+from server.evening import SEED, SPEED, START_CLOCK_S, STEP_T, TICK_S, clock, load_zones  # noqa: F401
 from vision.tiers import TIER_LEVEL
 
 NOISE = 0.01                # std of the load noise added at every tick
@@ -30,6 +29,7 @@ BOOST_TARGETS = 2400        # 10% of bar_east's capacity_plan; rule 2 allows at 
 BOOST_MAX_CLAIMS = 2000
 BOOST_ACCEPTS = 288         # accepts per boost by the end: 12% of the targets (contract #2 accept_rate)
 BOOST_CLAIMS = 250          # most of those who accept get there and claim
+BOOST_REWARD = {"label": "2 la 1 la limonada", "value_lei": 15, "sponsor_id": "sp_drinks", "alcohol": False}
 
 # Fictional zones (rule 7), the same ids as the sim: shared/scenarios/saturday.json.
 ZONES = load_zones()
@@ -119,8 +119,7 @@ class MockEvening:
             return []  # rule 1 (circuit breaker): no boost towards a zone in warning or critical
         return [{
             "id": f"b_{index + 1:04d}", "type": "flash", "from_zones": [src], "to_zone": dst,
-            "reward": {"label": "2 la 1 la limonada", "value_lei": 15,
-                       "sponsor_id": "sp_drinks", "alcohol": False},
+            "reward": dict(BOOST_REWARD),
             "starts_t": start, "expires_t": start + BOOST_LEN_S,
             "targets": BOOST_TARGETS, "max_claims": BOOST_MAX_CLAIMS,
             "accepted": boost_progress(BOOST_ACCEPTS, index, self.t),
@@ -146,7 +145,7 @@ class MockEvening:
                 "avg_wait_bar_s": round(sum(bars) / len(bars)) if bars else 0,
                 "exit_rate_ppm": 0,  # not modeled in the mock
                 "moved_total": moved,
-                "reward_cost_lei": moved * COST_PER_VISIT_LEI,
+                "reward_cost_lei": moved * BOOST_REWARD["value_lei"],  # each claim gets the reward's value
                 "sponsor_visits": moved,  # every mock claim is a verified visit
                 "accept_rate": round(BOOST_ACCEPTS / BOOST_TARGETS, 2),
             },

@@ -18,7 +18,7 @@ tells phones when a boost they hold has ended. Hard rules enforced here (CLAUDE.
 from collections import Counter
 from dataclasses import dataclass, field
 
-from server.evening import COST_PER_VISIT_LEI, clock
+from server.evening import clock
 from vision.fraud import FraudDetector
 from vision.tiers import TIER_LEVEL
 
@@ -204,10 +204,12 @@ class Phones:
                        accepted=b["accepted"] + self.accepts[b["id"]],
                        claimed=b["claimed"] + self.claims[b["id"]]) for b in state["boosts"]]
         visits = sum(self.claims.values())
+        # What the claimed rewards are worth (contract #4 reward.value_lei), not a flat rate per visit.
+        spent = sum(n * self.phone_boosts[bid]["reward"]["value_lei"] for bid, n in self.claims.items())
         m = state["metrics"]
         metrics = dict(m, moved_total=m["moved_total"] + visits,
                        sponsor_visits=m["sponsor_visits"] + visits,
-                       reward_cost_lei=m["reward_cost_lei"] + visits * COST_PER_VISIT_LEI)
+                       reward_cost_lei=m["reward_cost_lei"] + spent)
         return dict(state, boosts=boosts, metrics=metrics)
 
     # -- POST /api/event --------------------------------------------------------------------

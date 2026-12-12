@@ -136,3 +136,8 @@ Next: punctele 2-5 (bar_east, /ops, peak with/without, ceas 18:00); test prin cl
 ## Sambata 17:52 (Dev C, integrator, in web/)
 Done: web/src/lib/mock.ts: bar_east_2 -> bar_east (zoneMeta si mockState); zoneMeta are acum exact cele 6 id-uri din saturday.json, deci East Bar apare pe harta din /ops; export refacut
 Next: punctul 3 (/ops: densitati, lei, vizite, cost recompense)
+
+## Sambata 17:58 (Dev C, integrator: server/ + web/)
+Done: /ops: "Verified visits" -> "Vizite (simulate)", reward spend in lei (era ₺). reward_cost_lei = suma claim-uri x reward.value_lei: serverul inlocuieste metrica simularii (1 leu pe persoana mutata) cu boost-urile balancer-ului pornite pana la t (5 lei fiecare), plus claim-urile telefoanelor la valoarea boost-ului (15 lei la cel de test; inainte 3 lei fix pe vizita); mock-ul la fel (15 lei). 2 teste noi; 89 de teste server trec; export refacut
+Decided: verificat densitatile: serverul le reda corect, dar simularea e statica dupa t = 4530 (76 s reale dupa reset): balancer-ul umple fiecare zona rece exact pana la pragul de 0,5 (de aici 50% · 1,00/m2) si se opreste, iar saturday.json nu mai are evenimente dupa valul 600-1800; fara balancer totul se opreste la t = 1800
+Next: Dev A: mai multe evenimente in saturday.json, ca seara sa se miste tot timpul; punctele 4-5
