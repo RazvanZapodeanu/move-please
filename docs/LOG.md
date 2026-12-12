@@ -8,3 +8,9 @@ Fara parole, chei API sau date personale aici.
 Done: setup repo (CLAUDE.md, START.md, docs/BRIEF.md, docs/CRITERIA.md, docs/playbook.md, shared/contracts.md); jurnal docs/LOG.md + hook UserPromptSubmit in .claude/settings.json + sectiunea "Log" in CLAUDE.md
 Decided: hook-ul foloseste `tail` (merge cu Git Bash pe Windows, macOS, Linux), ca sa mearga la toata echipa prin git; docs/LOG.md are merge=union in .gitattributes ca sa nu dea conflicte
 Next: skill-urile in .claude/skills/, test hook, commit + push, apoi branch-urile dev-a..dev-d
+
+## Sambata 10:59 (Dev C)
+Done: vision/tiers.py (TierEngine: z robust mediana/MAD, CUSUM, praguri 3/4/5 pers/m2, histerezis 2 min, Alert doar din template-uri), vision/synthetic.py, teste in vision/tests (40 trec); vision/README.md cu interfata pentru server
+Decided: tier-ul il calculeaza serverul, importand vision.tiers (doar NumPy, contractele raman neschimbate); CUSUM cu k=1,5 ca umplerile normale sa nu dea warning; regulile relative (z, CUSUM, presiune) doar de la 2 pers/m2; z cere 2 citiri la rand peste prag
+Didn't work: testul CUSUM cu salt de +0,3 pers/m2 - pe ~6% din seed-uri regula z prindea saltul prima; am trecut la +0,25
+Next: Dev D: cum apelati TierEngine e in vision/README.md. Dev C: anti-frauda (vision/fraud.py), apoi SensorReading out + fake_sensor pentru integrarea de la 14:00
