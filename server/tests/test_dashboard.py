@@ -52,8 +52,8 @@ def test_mock_has_hot_and_cold_zones():
         ev.step()
         for z in ev.state()["zones"]:
             max_load[z["id"]] = max(max_load.get(z["id"], 0), z["load"])
-    assert max_load["stage_main"] > 0.85 and max_load["bar_main_1"] > 0.85   # hot
-    assert max_load["bar_east_2"] < 0.5                                       # cold
+    assert max_load["stage_main"] > 0.85 and max_load["bar_east"] > 0.85   # hot
+    assert max_load["food_court_a"] < 0.5                                       # cold
 
 
 def test_mock_boosts_respect_the_hard_rules():
@@ -77,15 +77,15 @@ def test_no_mock_boost_towards_a_zone_in_warning():
     ev = MockEvening()
     ev.step()  # t = 30 s: the first boost is active
     assert ev.state()["boosts"]
-    assert ev.state(tiers={"bar_east_2": "warning"})["boosts"] == []   # rule 1
-    assert ev.state(tiers={"bar_east_2": "critical"})["boosts"] == []
-    assert ev.state(tiers={"bar_east_2": "advisory"})["boosts"]
+    assert ev.state(tiers={"food_court_a": "warning"})["boosts"] == []   # rule 1
+    assert ev.state(tiers={"food_court_a": "critical"})["boosts"] == []
+    assert ev.state(tiers={"food_court_a": "advisory"})["boosts"]
 
 
 def test_tiers_from_the_server_go_into_the_zones():
     s = MockEvening().state(tiers={"stage_main": "warning"})
     tiers = {z["id"]: z["tier"] for z in s["zones"]}
-    assert tiers["stage_main"] == "warning" and tiers["bar_main_1"] == "normal"
+    assert tiers["stage_main"] == "warning" and tiers["bar_east"] == "normal"
 
 
 def test_get_state():

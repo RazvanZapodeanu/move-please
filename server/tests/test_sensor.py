@@ -43,7 +43,7 @@ def test_contract_example_is_accepted():
 
 def test_vision_readings_are_accepted():
     """What vision/ sends (make_reading) is what the server takes."""
-    r0 = make_reading("exit_e1", 120.0, 2.1, speed_var=0.002, area_m2=1200.0)
+    r0 = make_reading("chill_garden", 120.0, 2.1, speed_var=0.002, area_m2=1200.0)
     assert validate_reading(r0) == []
     with TestClient(create_app()) as client:
         assert client.post("/api/sensor", json=r0).status_code == 200
@@ -81,7 +81,7 @@ def test_spike_gives_warning_and_alert_on_the_dashboard():
         with client.websocket_connect("/ws/dashboard") as ws:
             s = wait_for(ws, lambda st: st["alerts"])
     assert zone_tier(s, "stage_main") == "warning"
-    assert zone_tier(s, "bar_main_1") == "normal"
+    assert zone_tier(s, "bar_east") == "normal"
     [alert] = s["alerts"]
     assert set(alert) == ALERT_KEYS
     assert alert["zone_id"] == "stage_main" and alert["tier"] == "warning" and alert["needs_ack"] is True
@@ -97,14 +97,14 @@ def test_alert_only_when_the_tier_goes_up():
 
 
 def test_warning_on_the_target_zone_stops_the_mock_boost():
-    """Rule 1 end to end: a sensor puts bar_east_2 in warning, its boost disappears."""
+    """Rule 1 end to end: a sensor puts food_court_a in warning, its boost disappears."""
     with TestClient(create_app()) as client:
         with client.websocket_connect("/ws/dashboard") as ws:
             before = ws.receive_json()
-            assert any(b["to_zone"] == "bar_east_2" for b in before["boosts"])
-            client.post("/api/sensor", json=reading("bar_east_2", before["t"], 4.5))
-            after = wait_for(ws, lambda st: zone_tier(st, "bar_east_2") == "warning")
-    assert not any(b["to_zone"] == "bar_east_2" for b in after["boosts"])
+            assert any(b["to_zone"] == "food_court_a" for b in before["boosts"])
+            client.post("/api/sensor", json=reading("food_court_a", before["t"], 4.5))
+            after = wait_for(ws, lambda st: zone_tier(st, "food_court_a") == "warning")
+    assert not any(b["to_zone"] == "food_court_a" for b in after["boosts"])
 
 
 def test_sources_have_separate_engines_and_the_worst_tier_wins():
@@ -114,7 +114,7 @@ def test_sources_have_separate_engines_and_the_worst_tier_wins():
         client.post("/api/sensor", json=reading("stage_main", 10, 1.0, source="sim"))
         assert hub.tiers["stage_main"] == "warning"  # the calm sim reading does not hide the camera
         assert set(hub.engines) == {"cv", "sim"}
-        client.post("/api/sensor", json=reading("exit_e1", 12, 5.5, source="sim"))
+        client.post("/api/sensor", json=reading("chill_garden", 12, 5.5, source="sim"))
         assert [a["id"] for a in hub.alerts] == ["al_0001", "al_0002"]  # unique across engines
 
 
@@ -144,7 +144,7 @@ def test_fake_sensor_spike_reaches_the_real_server(live_server, tmp_path):
     app, base = live_server
     out = tmp_path / "readings.jsonl"
     result = fake_sensor.main([
-        "--zones", "stage_main,bar_main_1", "--spike", "stage_main@4", "--spike-ramp", "4",
+        "--zones", "stage_main,bar_east", "--spike", "stage_main@4", "--spike-ramp", "4",
         "--every", "0.5", "--duration", "12", "--quiet",
         "--url", f"{base}/api/sensor", "--state-url", f"{base}/api/state", "--out", str(out),
     ])
@@ -153,7 +153,7 @@ def test_fake_sensor_spike_reaches_the_real_server(live_server, tmp_path):
     time.sleep(0.6)  # one tick, so the State carries the new tiers
     s = requests.get(f"{base}/api/state", timeout=2).json()
     assert zone_tier(s, "stage_main") in {"warning", "critical"}
-    assert zone_tier(s, "bar_main_1") == "normal"
+    assert zone_tier(s, "bar_east") == "normal"
     warnings = [a for a in s["alerts"] if a["zone_id"] == "stage_main" and a["tier"] == "warning"]
     assert warnings and set(warnings[0]) == ALERT_KEYS
     assert warnings[0]["ts"] > 0  # ts came from State.t, not from the sensor's own clock

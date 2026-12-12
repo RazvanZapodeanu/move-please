@@ -131,11 +131,11 @@ def test_sink_refuses_invalid_reading(tmp_path):
 
 def test_fake_sensor_spike_gives_warning_within_30s(tmp_path):
     out = tmp_path / "r.jsonl"
-    result = fake_sensor.main(["--zones", "stage_main,bar_main_1", "--spike", "stage_main@60",
+    result = fake_sensor.main(["--zones", "stage_main,bar_east", "--spike", "stage_main@60",
                                "--duration", "200", "--dry-run", "--fast", "--quiet",
                                "--out", str(out)])
     assert 0 <= result["first_warning"]["stage_main"] - 60 <= 30
-    assert "bar_main_1" not in result["first_warning"]
+    assert "bar_east" not in result["first_warning"]
     lines = out.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2 * 100                      # 2 zones x 200 s / 2 s
     assert all(validate_reading(json.loads(line)) == [] for line in lines)

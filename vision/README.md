@@ -73,7 +73,7 @@ Flag-uri posibile: `impossible_travel`, `too_fast`, `burst`, `duplicate`, `farmi
 ## Citiri false pentru integrare (pana merge CV-ul)
 
 ```
-..\.venv\Scripts\python.exe -m vision.fake_sensor --zones stage_main,bar_main_1 --spike stage_main@60
+..\.venv\Scripts\python.exe -m vision.fake_sensor --zones stage_main,bar_east --spike stage_main@60
 ```
 
 - trimite cate un `SensorReading` pe zona la fiecare 2 s la `POST /api/sensor`; `--spike ZONA@SECUNDE` adauga un val (+3/m² in 60 s)
@@ -111,7 +111,7 @@ La fiecare 2 s: un cadru → LWCC (DM-Count, ShanghaiTech A) da harta de densita
 - **`count_scale`** (in `cameras.json`, implicit 1) inmulteste numarul din zona, deci si densitatea si presiunea. Pe `cam_square` e **1,34**: DM-Count SHA la 640 px numara cu ~25% sub o numaratoare manuala (124 de capete marcate de mana pe 8 celule ale cadrului de la 8 s, fata de 92,3 de la model). La 640 px modelul pierde capetele mici din fundal; la 1280 px ar numara corect (+0,3%), dar o citire dureaza ~2,5 s, peste intervalul de 2 s. E o corectie medie pe zona: pe celule separate raportul variaza intre 0,7 si 2,8. Cu factorul, in zona sunt ~550-650 de oameni (476 fara el). RF-DETR (detector de persoane) a vazut doar 26-46 din cei 124: din unghiul asta, in grupuri dense, un detector nu e o alternativa.
 - **Masurat pe laptopul de demo:** ~1,1 s pe citire (0,6 s modelul la 640 px, ~0,45 s decodarea video), deci intervalul de 2 s are rezerva. Pe clip, fara spike: 40 de citiri, toate `normal`. Cu `count_scale` 1,34 si `--inject-spike-at 20` (×2,5 in 60 s): **warning la +8 s** (3,1/m²: pragul absolut de 3 si abaterea + CUSUM cad pe aceeasi citire, asa ca advisory nu mai apare separat), **critical la +14 s** (3,5/m², abatere 6,3), apoi 4/m² la +22 s si peste 5/m² la +42 s; fereastra de demo (`..\demo\show.py`, local, in afara repo-ului) da aceeasi succesiune. Cu procesorul incins (frecventa la ~62%), o citire a urcat la ~3,4 s, peste intervalul de 2 s: inainte de demo, laptopul in priza si odihnit.
 - **Confidentialitate:** cadrele stau doar in memorie; nu se salveaza nimic, nu exista detectie de fete, nimeni nu e identificat. Din proces ies doar numere.
-- `zone_id` din `cameras.json` (`exit_e1`) e provizoriu, pana exista `shared/scenarios/saturday.json`. Cu `zone_area_m2` setat, `count` = densitate × aria zonei; cu `null`, e numarul de oameni din zona (poligonul camerei), corectat cu `count_scale`. In consola apare ca „in zona”.
+- `zone_id` din `cameras.json` e **`stage_east`**, o zona din `shared/scenarios/saturday.json` (serverul refuza cu 422 citirile pe zone care nu sunt in scenariu). De ce ea: e tinta cea mai des aleasa de balancer-ul din `sim/` (73 din 168 de boost-uri pe seara de sambata), deci un val vazut de camera opreste vizibil boost-urile spre zona (regula 1, circuit breaker). Camera vede o parte a zonei (un punct aglomerat), nu toata scena: densitatea ei e locala, cea din `State` e media zonei din simulare. Replay-urile din `vision/replays/` au acelasi `zone_id`. Cu `zone_area_m2` setat, `count` = densitate × aria zonei; cu `null`, e numarul de oameni din zona (poligonul camerei), corectat cu `count_scale`. In consola apare ca „in zona”.
 - Weights-urile LWCC se descarca la prima rulare in `<drive>:\.lwcc\weights` (un bug din lwcc le pune la radacina drive-ului).
 
 | CV | Alegerea | De ce / alternativa |

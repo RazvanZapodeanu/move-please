@@ -3,11 +3,11 @@ from fastapi.testclient import TestClient
 
 from server.main import create_app
 
-READING = {"zone_id": "bar_east_2", "source": "cv", "count": 2200, "density": 4.4,
+READING = {"zone_id": "food_court_a", "source": "cv", "count": 2200, "density": 4.4,
            "speed_var": 0.001, "pressure": 0.0044, "confidence": 0.8}
 
 
-def raise_alert(client, density=4.4, zone_id="bar_east_2"):
+def raise_alert(client, density=4.4, zone_id="food_court_a"):
     """One sensor reading over the threshold -> one Alert; returns it."""
     t = client.app.state.hub.evening.t
     client.post("/api/sensor", json=dict(READING, zone_id=zone_id, density=density, ts=t))
@@ -57,12 +57,12 @@ def test_ack_does_not_open_the_circuit_breaker():
         alert = raise_alert(client)
         client.post(f"/api/ack/{alert['id']}")
         hub = client.app.state.hub
-        assert hub.tiers["bar_east_2"] == "warning"
+        assert hub.tiers["food_court_a"] == "warning"
         assert client.post("/api/control", json={"action": "test_boost"}).json() == \
             {"ok": False, "reason": "target_blocked"}
         with client.websocket_connect("/ws/dashboard") as ws:
             _, s = alert_in_next_state(ws, alert["id"])
-    assert not any(b["to_zone"] == "bar_east_2" for b in s["boosts"])
+    assert not any(b["to_zone"] == "food_court_a" for b in s["boosts"])
 
 
 def test_ack_only_from_the_laptop():

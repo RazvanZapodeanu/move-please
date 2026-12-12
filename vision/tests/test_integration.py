@@ -92,7 +92,7 @@ def check_alert_contract(alert):
 
 def test_fake_sensor_through_http_gives_server_side_warning(server, tmp_path):
     out = tmp_path / "r.jsonl"
-    result = fake_sensor.main(["--zones", "stage_main,bar_main_1", "--spike", "stage_main@60",
+    result = fake_sensor.main(["--zones", "stage_main,bar_east", "--spike", "stage_main@60",
                                "--duration", "200", "--fast", "--quiet",
                                "--url", server.sensor_url, "--state-url", server.state_url,
                                "--out", str(out)])
@@ -103,7 +103,7 @@ def test_fake_sensor_through_http_gives_server_side_warning(server, tmp_path):
     assert server.rejected == [] and len(server.readings) == 200
 
     # ts comes from State.t, not from the laptop clock, and goes forward per zone
-    for zone in ("stage_main", "bar_main_1"):
+    for zone in ("stage_main", "bar_east"):
         ts = [r["ts"] for r in server.readings if r["zone_id"] == zone]
         assert ts[0] == T0 and all(b > a for a, b in zip(ts, ts[1:]))
 
@@ -118,7 +118,7 @@ def test_fake_sensor_through_http_gives_server_side_warning(server, tmp_path):
     # what ops sees agrees with the sensor's local view, and the circuit breaker is on
     assert alert["ts"] - T0 == result["first_warning"]["stage_main"]
     assert TIER_LEVEL[server.tiers["stage_main"]] >= TIER_LEVEL["warning"]
-    assert server.tiers["bar_main_1"] == "normal"
+    assert server.tiers["bar_east"] == "normal"
 
 
 def test_refused_reading_is_kept_and_does_not_pause_posting(server, tmp_path, monkeypatch, capsys):

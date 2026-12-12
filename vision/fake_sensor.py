@@ -1,6 +1,6 @@
 """Fake sensor: synthetic SensorReadings, so server/ and /ops can be integrated before the CV works.
 
-  python -m vision.fake_sensor --zones stage_main,bar_main_1 --spike stage_main@60
+  python -m vision.fake_sensor --zones stage_main,bar_east --spike stage_main@60
   python -m vision.fake_sensor --dry-run --fast --spike stage_main@60     # no server, no waiting
 
 Each zone gets a steady density with noise (seed 42 + zone index); --spike ZONE@SECONDS adds a
@@ -39,7 +39,8 @@ def build_series(zones, duration, every, base, noise, spikes, delta, ramp_s):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(prog="python -m vision.fake_sensor", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--zones", default="stage_main,bar_main_1", help="comma-separated zone ids")
+    p.add_argument("--zones", default="stage_main,bar_east",
+                   help="comma-separated zone ids (from shared/scenarios/saturday.json)")
     p.add_argument("--every", type=float, default=2.0, help="seconds between readings")
     p.add_argument("--duration", type=float, default=600.0, help="seconds to run")
     p.add_argument("--base", type=float, default=1.5, help="steady density, people/m2")

@@ -1,7 +1,7 @@
 {
   "cam_square": {
     "video": "../../crowd_vids/15544657_2562_1440_50fps.mp4",
-    "zone_id": "exit_e1",
+    "zone_id": "stage_east",
     "zone_area_m2": null,
     "model": "DM-Count",
     "weights": "SHA",
@@ -13,7 +13,7 @@
                 [0.013, 0.667]],
     "ground_img": [[0.168, 0.972], [0.832, 0.972], [0.666, 0.208], [0.334, 0.208]],
     "ground_m": [[0, 0], [13, 0], [13, 16], [0, 16]],
-    "note": "Piata vazuta de sus, 74 s. Calibrare aproximativa: fara puncte masurate pe sol; scara estimata din latimea umerilor (~0,45 m = ~57 px jos, ~35 px sus la 2562 px), deci un trapez de ~13 x 16 m. Poligonul exclude cladirile si templul. zone_id e provizoriu pana exista shared/scenarios/saturday.json; zone_area_m2 null = count raportat e cel din zona (poligon).",
+    "note": "Piata vazuta de sus, 74 s. Calibrare aproximativa: fara puncte masurate pe sol; scara estimata din latimea umerilor (~0,45 m = ~57 px jos, ~35 px sus la 2562 px), deci un trapez de ~13 x 16 m. Poligonul exclude cladirile si templul. zone_id stage_east (din shared/scenarios/saturday.json): tinta cea mai des aleasa de balancer, deci un val vazut aici opreste vizibil boost-urile spre zona (regula 1); camera vede o parte a zonei, nu toata scena. zone_area_m2 null = count raportat e cel din zona (poligon).",
     "count_scale_note": "count_scale 1,34 = numaratoare manuala / DM-Count SHA la 640 px, pe 8 celule de ~213 x 180 px din cadrul de la 8 s (124 de capete marcate de mana vs 92,3 de la model; pe celule separate raportul variaza intre 0,7 si 2,8, deci e o corectie medie pe zona, nu pe celula). La 640 px modelul pierde capetele mici din fundal; la 1280 px ar numara corect (+0,3%), dar o citire dureaza ~2,5 s, peste intervalul de 2 s. Masurarea: ..\\demo\\evaluate.py pe laptopul de demo, in afara repo-ului."
   }
 }

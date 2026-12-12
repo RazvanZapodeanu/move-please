@@ -1,6 +1,6 @@
 {
  "camera": "cam_square",
- "zone_id": "exit_e1",
+ "zone_id": "stage_east",
  "video": "15544657_2562_1440_50fps.mp4",
  "every": 2.0,
  "count_scale": 1.34,

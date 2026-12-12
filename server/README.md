@@ -4,9 +4,18 @@ Din radacina repo-ului:
 
 ```
 ..\.venv\Scripts\python.exe -m pip install -r server\requirements.txt
-..\.venv\Scripts\python.exe -m uvicorn server.main:app --port 8000
+..\.venv\Scripts\python.exe -m uvicorn server.main:app --host 127.0.0.1 --port 8000
 ..\.venv\Scripts\python.exe -m pytest server/ -q
 ```
+
+Comutatoare (variabile de mediu, citite la pornire; in PowerShell: `$env:MP_STATE="mock"` inainte de uvicorn, `Remove-Item Env:MP_STATE` ca sa revii):
+
+| Variabila | Valori | Ce face |
+|---|---|---|
+| `MP_STATE` | `sim` (implicit), `mock` | de unde vine `State`: simularea din `sim/` sau mock-ul din `server/mock_state.py` |
+| `MP_BALANCER` | `on` (implicit), `off` | balancer-ul simularii; `off` = seara „fara noi”, pentru comparatie |
+
+Prima pornire cu simularea dureaza ~20 s (calculul serii, o singura data); urmatoarele, sub o secunda (cache in `server/.cache/`). In consola apare `State from sim (balancer on)` sau, la fallback, `State from mock`.
 
 ## Ce merge acum
 
@@ -14,24 +23,29 @@ Din radacina repo-ului:
 |---|---|
 | `GET /api/state` | ultimul `State` (contract #2) |
 | `WS /ws/dashboard` | un `State` imediat la conectare, apoi cate unul la 0,5 s (2 Hz) |
-| `POST /api/sensor` | `SensorReading` (contract #3) → `vision.tiers` → `State.zones[].tier` si `State.alerts`; raspunde `{"tier": ...}`. Doar de pe laptop |
+| `POST /api/sensor` | `SensorReading` (contract #3) → `vision.tiers` → `State.zones[].tier` si `State.alerts`; raspunde `{"tier": ...}`; 422 pentru o zona care nu e in `saturday.json`. Doar de pe laptop |
 | `POST /api/join` | participant nou din QR (sau acelasi, la reload) |
 | `WS /ws/attendee/{id}` | ofertele unui telefon: `hello`, apoi `boost` si `boost_end` |
 | `POST /api/event` | `accept`, `decline`, `claim`, `checkin`, `leave` (contract #5), verificate de `FraudDetector` |
 | `POST /api/control` | `{"action": "reset"}` sau `{"action": "test_boost"}`. Doar de pe laptop |
 | `POST /api/ack/{alert_id}` | ops confirma o alerta: `needs_ack` devine `false`. Doar de pe laptop |
+| `GET /p` | pagina telefonului: exportul static din `web/out` (`/p/index.html` + `/_next/static/...`). `/ops` si `/sponsor` **nu** sunt servite aici (raman pe laptop, `:3000`) |
 
 **Pentru Dev B:** `ws://127.0.0.1:8000/ws/dashboard` (de ce nu `localhost`: mai jos), fiecare mesaj e un `State` intreg (JSON text), nu o diferenta. Serverul nu asteapta nimic de la pagina. Daca pagina e prea lenta (> 0,4 s la un mesaj) sau conexiunea pica, serverul o uita: pagina trebuie sa se reconecteze singura. CORS e deschis pentru `http://localhost:3000` si `http://127.0.0.1:3000`, ca `/ops` sa poata face `fetch` pe `/api/state`.
 
-## Starea e mock (pana e gata simularea lui Dev A)
+## Starea vine din simulare (`sim/`), cu mock ca fallback
 
-`server/mock_state.py`: o seara determinista (seed 42), viteza 60 (4 ore in 4 minute), `t = 0` la 20:00.
-- **Zone:** 10 zone fictive (regula 7), cu id-urile pe care le folosesc deja `vision/` (`stage_main`, `bar_main_1`, `exit_e1`). Cand Dev A pune `shared/scenarios/saturday.json`, id-urile trebuie aliniate.
-- **Incarcare:** fiecare zona urmeaza o curba sinusoidala plus zgomot mic. `stage_main` si `bar_main_1` trec de 0,85 (fierbinti), iar `bar_east_2` sta sub 0,5 (rece).
-- **Boost:** la fiecare 30 de minute simulate apare un boost mock de 15 minute, `bar_main_1` → `bar_east_2`, cu 120 de tinte (10% din capacitatea barului; regula 2 permite cel mult 20%), 14 acceptari si 12 claim-uri pana la final. Boost-ul dispare daca zona tinta e in warning sau critical (regula 1). E pentru multimea simulata si **nu ajunge pe telefoane** (vezi mai jos de ce).
-- **Cai de mers:** `PATHS` da timpii de mers intre zone (`neighbors` din contractul #1), pentru anti-frauda.
-- **Tier si alerte:** nu le inventeaza mock-ul. Toate zonele sunt `normal` si `alerts` e gol pana vin citiri pe `POST /api/sensor`.
-- **Metrici:** sunt de umplutura (`exit_rate_ppm` = 0, acceptare fixa 12%). Nu le folositi drept rezultat.
+`server/sim_evening.py` ruleaza `sim.run.simulate()` (Dev A) pentru seara din `shared/scenarios/saturday.json`: 31.000 de agenti, pasi de 10 s, seed 42.
+- **Calculata o data, redata la 2 Hz.** `simulate()` calculeaza toata seara intr-un apel (~20 s cu balancer-ul, sub 1 s fara). Serverul o tine in memorie si o reda la viteza 60: un tick = 30 s simulate, deci seara de 9 ore tine 9 minute. La final, `t` se opreste la ultimul pas. Rezultatul e in `server/.cache/` (are propriul `.gitignore`), cu cheia = hash-ul fisierelor `sim/*.py` + scenariu + comutatorul de balancer: orice schimbare in `sim/` sau in scenariu recalculeaza seara.
+- **Ceasul** e cel din contractul #2 (`t = 0` la 20:00); simularea isi numara ora de la 18:00 (de aliniat cu Dev A).
+- **Tier:** cel mai sever dintre tier-ul simularii (din densitate, pragurile 3/4/5) si cel de la senzori (`vision.tiers`). Pe seara de sambata simularea ramane sub 3/m², deci in practica tier-ul vine de la camera.
+- **Boost-urile balancer-ului** ajung pe telefoane: la fiecare tick, `Hub.tick` da boost-urile care au inceput (`starts_t`) lui `Phones.add_phone_boost`. De acolo merg ca boost-ul de test: in `State` cat timp sunt active si zona tinta e sub warning (regula 1), oferite telefoanelor deschise cu regulile 2-5. In simulare un agent care accepta pleaca imediat si e numarat la `claimed`, asa ca `accepted` = `claimed` pentru partea simulata. Dupa un reset, aceleasi boost-uri primesc id-uri noi (`b_85_1_r2`), ca la `b_test_NN`.
+- **Limita cunoscuta:** seara e calculata inainte sa fie redata, deci un tier de la camera nu schimba unde merge multimea simulata. Regula 1 ramane valabila pentru tot ce trimite serverul: boost-urile spre o zona in warning dispar din `State` si de pe telefoane. Ca senzorii sa influenteze balancer-ul, `sim/` ar trebui sa expuna un pas (`step(tiers)`); de discutat cu Dev A.
+- **Masurat pe uvicorn real:** dupa reset, primul boost al balancer-ului (`stage_main` → `stage_east`) a ajuns pe un telefon simulat (opt-in, fara zona) la **14,4 s** reale (`t` = 870); accept si claim fara flag-uri; `/ops` a vazut tintele 5115 + 1. Cu replay-ul camerei pe `stage_east`, boost-urile spre `stage_east` au disparut, iar cele spre `food_court_a`, `chill_garden`, `sponsor_lounge` au ramas.
+
+**Fallback: mock-ul** (`server/mock_state.py`), cu `MP_STATE=mock` sau automat daca `sim/` nu se poate rula (eroarea apare in consola). Aceleasi 6 zone din `saturday.json`; fiecare zona urmeaza o curba sinusoidala plus zgomot mic (`stage_main` si `bar_east` fierbinti, `food_court_a` rece), cu un boost mock `bar_east` → `food_court_a` la fiecare 30 de minute simulate, doar pe `/ops`. Metricile mock sunt de umplutura.
+
+**Zone si cai de mers:** serverul citeste zonele direct din `saturday.json` (nu prin `sim/`, ca fallback-ul sa mearga si cu `sim/` stricat). `neighbors` sunt goale in scenariu, asa ca serverul pune `WALK_PATHS` din `server/evening.py` (timpi de mers inventati, toate zonele reci la ≤ 5 min de `stage_main`), necesari pentru anti-frauda. Cand Dev A pune `neighbors` in scenariu, au prioritate.
 
 ## POST /api/sensor (legat ca in vision/README.md)
 
@@ -46,7 +60,8 @@ Masurat cu uvicorn real si comanda de mai sus: `stage_main` trece in warning la 
 - **Id-uri de alerta:** fiecare `TierEngine` numara de la `al_0001`, asa ca serverul le renumeroteaza in ordinea sosirii, ca `/api/ack/{alert_id}` sa fie neambiguu.
 - **Regula 1:** boost-ul mock spre o zona in warning sau critical dispare din `State` (test: `test_warning_on_the_target_zone_stops_the_mock_boost`). Balancer-ul real va face la fel, cu `TIER_LEVEL[tier] >= TIER_LEVEL["warning"]`.
 - **Repetitia pentru criteriul 6** cu serverul adevarat: `test_fake_sensor_spike_reaches_the_real_server` porneste uvicorn si ruleaza `fake_sensor` cu spike prin HTTP. Toate citirile ajung (niciuna in fisier), iar `stage_main` ajunge in warning cu alerta din contractul #6.
-- **Ce nu face inca:** densitatea si presiunea din citire nu inlocuiesc valorile mock din `State.zones`, deci pe harta o zona poate fi in warning cu densitatea mock (~1,4/m²). Cum se combina simularea cu senzorii se decide cand vine simularea lui Dev A.
+- **Zone necunoscute:** o citire pe o zona care nu e in `saturday.json` primeste 422 (de exemplu un `zone_id` vechi in `vision/cameras.json`); senzorul scrie motivul si trimite mai departe.
+- **Ce nu face inca:** densitatea si presiunea din citire nu inlocuiesc valorile simularii din `State.zones`. Camera vede un punct aglomerat din zona, simularea da media zonei, asa ca pe harta o zona poate fi in warning cu densitatea medie ~1/m².
 
 ## Telefonul: join, oferte, accept, claim
 
@@ -64,11 +79,13 @@ Pentru Dev B (pagina `/p`), in ordine:
    - Un join repetat cu acelasi id (reload) e permis. `age_band` ramane cel de la primul join, ca sa nu poata fi relaxat pentru alcool (regula 4); `opt_in` se poate schimba oricand.
 2. **Socket.** Telefonul deschide `WS /ws/attendee/{id}`. Fara join, handshake-ul e refuzat. Mesajele vin de la server, telefonul nu trimite nimic pe socket:
    - `{"type": "hello", "t", "clock", "offers": [...]}` imediat. Contine ofertele inca deschise (cu `"accepted": true/false`), ca un reload sa le arate din nou.
-   - `{"type": "boost", "boost": {...}}` cand pleaca o oferta, cu campurile `id, type, to_zone, to_zone_name, reward {label, value_lei}, expires_t, expires_clock, text`. **Nu** contine `reason`, procente sau tinte (regula 5); `text` e un singur template neutru: „2 la 1 la limonada la Bar est. Valabil pana la 20:15.”
+   - `{"type": "boost", "boost": {...}}` cand pleaca o oferta, cu campurile `id, type, to_zone, to_zone_name, reward {label, value_lei}, expires_t, expires_clock, text`. **Nu** contine `reason`, procente sau tinte (regula 5); `text` e un singur template neutru: „Festival bonus la East Stage. Valabil pana la 20:29.”
    - `{"type": "boost_end", "boost_id", "text": "Oferta s-a incheiat."}` cand oferta expira sau zona tinta intra in warning (regula 1).
 3. **Evenimente.** `POST /api/event` cu `{"attendee_id", "type", "boost_id"}`; la `checkin` si `leave` e nevoie de `zone_id`; la claim, optional, `code`. Raspunsul e `{"ok": true, "flags": [...]}` sau `{"ok": false, "reason": ...}`. Motivele de refuz: `not_offered`, `ended`, `not_accepted`, `not_verified` (anti-frauda, cu `flags`), `full`, `zone_required`, `boost_required`.
 
-**De unde vin ofertele.** Telefoanele primesc doar boost-urile trimise explicit lor: boost-ul de test din `POST /api/control` acum, balancer-ul mai tarziu (prin `Phones.add_phone_boost`). Boost-urile mock automate raman doar pe `/ops`: la viteza 60 vin la 30 s reale, iar pe telefoane ar consuma cele 3 oferte din regula 3 in primul minut al demo-ului. Asa, prezentatorul alege momentul.
+**De unde vin ofertele.** Telefoanele primesc doar boost-urile trimise explicit lor prin `Phones.add_phone_boost`: boost-urile balancer-ului din simulare si boost-ul de test din `POST /api/control`. Boost-urile mock raman doar pe `/ops`.
+
+**Atentie in demo (regula 3):** balancer-ul actioneaza intre `t` = 850 si 4520, adica intre ~14 s si ~75 s reale dupa reset. Un telefon deschis primeste prima oferta la ~14 s si, daca nu a revendicat-o, inca una la fiecare 30 s, cel mult 3. Dupa un claim, telefonul e considerat in zona tinta si nu mai primeste oferte din `stage_main`. Cine scaneaza QR-ul dupa ~75 s nu mai prinde nicio oferta a balancer-ului: atunci folositi boost-ul de test sau dati reset.
 
 Ce verifica serverul:
 
@@ -81,15 +98,15 @@ Ce verifica serverul:
 | 5. text neutru | template-ul de mai sus; testul cauta cuvinte ca pericol, aglomer, alert, % |
 
 - **`ts` il pune serverul** (timpul simularii), iar cel trimis de telefon e ignorat. Telefonul nu stie timpul simularii, iar un `ts` ales de client ar lasa un trisor sa-si falsifice timpii de mers.
-- **Anti-frauda:** `FraudDetector` din `vision/` vede toate evenimentele valide. Flag-urile din reguli refuza claim-ul; `unusual_pattern` doar marcheaza (modelul nu e antrenat inca, `fit_model` nu e apelat). Zonele mock au acum `neighbors` (timpi de mers), deci `too_fast` merge: de la `bar_main_1` la `bar_east_2` sunt 180 s pe jos, deci un claim mai devreme de 90 s simulate (1,5 s reale la viteza 60) e refuzat. In demo: accept, cateva secunde, apoi claim.
+- **Anti-frauda:** `FraudDetector` din `vision/` vede toate evenimentele valide. Flag-urile din reguli refuza claim-ul; `unusual_pattern` doar marcheaza (modelul nu e antrenat inca, `fit_model` nu e apelat). Zonele au `neighbors` (timpi de mers, `WALK_PATHS`), deci `too_fast` merge: de la `stage_main` la `food_court_a` (boost-ul de test) sunt 150 s pe jos, deci un claim mai devreme de 75 s simulate (1,25 s reale la viteza 60) e refuzat. In demo: accept, cateva secunde, apoi claim.
 - **Ce vede /ops:** telefoanele se aduna in `State` la `targets` (oferte trimise), `accepted` (camp nou pe Boost, in contractul #4 din 12:55) si la `claimed`, `moved_total`, `sponsor_visits`, `reward_cost_lei` (claim-uri verificate). Un accept se vede deci pe `/ops` la urmatorul tick (≤ 0,5 s), cum cere criteriul 4.
 
 ## POST /api/control (doar de pe laptop)
 
 | Corp | Ce face | Raspuns |
 |---|---|---|
-| `{"action": "test_boost"}` | un boost `bar_main_1` → `bar_east_2`, 15 min simulate, fara alcool, pentru telefoanele deschise; pleaca la urmatorul tick (≤ 0,5 s) | `{"ok": true, "boost_id": "b_test_01", "waiting_phones": 3}` sau `{"ok": false, "reason": "target_blocked"}` cand `bar_east_2` e in warning (regula 1) |
-| `{"action": "reset"}` | aceeasi seara de la `t = 0` (seed 42): seara mock, ofertele, limitele din regula 3, istoricul anti-frauda, tier-urile si alertele. Ofertele deschise primesc `boost_end`; telefoanele raman intrate si conectate, nimeni nu scaneaza din nou | `{"ok": true, "t": 0, "clock": "20:00"}` |
+| `{"action": "test_boost"}` | un boost `stage_main` → `food_court_a`, 15 min simulate, fara alcool, pentru telefoanele deschise; pleaca la urmatorul tick (≤ 0,5 s). Tinta nu e zona camerei (`stage_east`), ca o alerta de la camera sa nu blocheze butonul de demo | `{"ok": true, "boost_id": "b_test_01", "waiting_phones": 3}` sau `{"ok": false, "reason": "target_blocked"}` cand `food_court_a` e in warning (regula 1) |
+| `{"action": "reset"}` | aceeasi seara de la `t = 0` (seed 42): seara (simularea nu se recalculeaza), ofertele, limitele din regula 3, istoricul anti-frauda, tier-urile si alertele. Ofertele deschise primesc `boost_end`; telefoanele raman intrate si conectate, nimeni nu scaneaza din nou | `{"ok": true, "t": 0, "clock": "20:00"}` |
 
 - `waiting_phones` = cate telefoane deschise o pot primi acum. **Regula 3 ramane dura:** un telefon care a primit o oferta in ultimele 30 de minute simulate (30 s reale la viteza 60) sau care a primit deja 3 nu o primeste. Pentru demo: reset, juratii intra, apoi boost de test.
 - Dupa reset, `t` din `State` coboara la 0: graficele din `/ops` trebuie sa suporte un `t` care scade.
@@ -105,6 +122,19 @@ Fara corp. Raspunde `{"ok": true, "alert_id": "al_0001", "already": false}`; un 
 - **Ce nu schimba:** tier-ul si circuit breaker-ul (regula 1). Le dau senzorii, nu click-ul. Dupa ack, zona in warning ramane blocata pentru boost-uri (test: `test_ack_does_not_open_the_circuit_breaker`).
 - **Idempotent:** un al doilea click raspunde `"already": true`, nu cu o eroare. La fel pentru o alerta advisory, care nu cere confirmare.
 - **Nimic automat spre public** dupa ack (playbook: la critical, ops confirma actiunile; regula 5).
+
+## /p: pagina telefonului din `web/out`
+
+Serverul monteaza `web/out/p` la `/p` si `web/out/_next` la `/_next` (scripturile si CSS-ul paginii), daca exista; altfel scrie un avertisment si porneste fara `/p`. Un singur quick tunnel spre `:8000` acopera deci pagina, `/api/join`, `/api/event` si `/ws/attendee`. `/ops` si `/sponsor` din acelasi export **nu** sunt montate: raman pe laptop, pe `:3000`.
+
+**Pentru Dev B, ce lipseste in `/p` (`web/src/app/p/page.tsx`) ca sa mearga cu serverul** (verificat pe exportul din `web/out` de la 724322c):
+1. URL-ul serverului vine din `NEXT_PUBLIC_WS_URL`, pus la build. Exportul din repo e construit fara el, deci pagina ramane in „DEMO MODE”. Prin tunel adresa e aleatoare, asa ca pagina ar trebui sa ia baza din `window.location` (`wss://` + host) cand variabila lipseste.
+2. Pagina deschide direct `WS /ws/attendee/{id}`, fara `POST /api/join` inainte. Serverul refuza handshake-ul (4404) pana la join, care trebuie sa contina `age_band` si `opt_in: true` dupa un „Da” explicit (regula 3).
+3. Deciziile pleaca pe socket, iar serverul le ignora; ele trebuie trimise ca `POST /api/event` (`accept`, `decline`, `claim`). „Confirm visit” trimite acum `checkin` cu `claim_code`, dar serverul asteapta `claim`, cu codul in campul `code`.
+4. `expires_t` e in secunde simulate, nu timestamp Unix. Pentru ora, pagina ar trebui sa foloseasca `expires_clock`, iar pentru numele zonei `to_zone_name`.
+5. `hello` (ofertele deschise la reload) si `boost_end` (oferta inchisa, de exemplu pentru regula 1) nu sunt tratate: o oferta incheiata ramane pe ecran.
+
+Formatul exact e mai sus, in „Telefonul: join, oferte, accept, claim”. Dupa schimbari: `npm run build` in `web/` si commit la `web/out`, iar serverul o serveste fara alte modificari.
 
 ## 127.0.0.1, nu localhost (Windows)
 

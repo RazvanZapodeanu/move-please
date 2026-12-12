@@ -1,23 +1,35 @@
 """FastAPI server: REST + WebSockets from shared/contracts.md, in one process.
 
 Run from the repo root:
-    ..\\.venv\\Scripts\\python.exe -m uvicorn server.main:app --port 8000
+    ..\\.venv\\Scripts\\python.exe -m uvicorn server.main:app --host 127.0.0.1 --port 8000
 
-Until Dev A's sim is ready, the State is a deterministic mock (server/mock_state.py).
-Phones (join, offers, accept/claim, anti-fraud) live in server/phones.py.
+The State comes from Dev A's simulation (server/sim_evening.py); the mock (server/mock_state.py)
+is the fallback. Environment switches, read when the app is created:
+    MP_STATE=sim|mock     sim by default; if sim/ fails to load, the mock is used and logged
+    MP_BALANCER=on|off    the sim's balancer (on by default); off = the evening "without us"
+Phones (join, offers, accept/claim, anti-fraud) live in server/phones.py. /p is the phone page,
+the static export in web/out (built by Dev B), so one quick tunnel to :8000 covers all phones.
 """
 import asyncio
 import contextlib
 import json
+import logging
+import os
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from server.mock_state import TICK_S, MockEvening
+from server.evening import REPO, TICK_S, load_zones, worst_tier
+from server.mock_state import MockEvening
 from server.phones import Phones
+from server.sim_evening import SimEvening, load_run
 from vision.tiers import TIER_LEVEL, TierEngine
+
+log = logging.getLogger("uvicorn.error")
+WEB_OUT = REPO / "web" / "out"  # `next build` output (output: "export"), committed by Dev B
 
 SEND_TIMEOUT_S = 0.4  # a page slower than this is dropped, so it cannot hold back the 2 Hz tick
 MAX_ATTENDEES = 5000  # the tunnel is public: cap what anyone can make us keep in memory
@@ -75,9 +87,9 @@ class AttendeeEvent(BaseModel):
 
 
 class Control(BaseModel):
-    """POST /api/control. reset = the mock evening starts again (offers, offer limits, tiers and
+    """POST /api/control. reset = the evening starts again (offers, offer limits, tiers and
     alerts too); test_boost = a boost for the open phones now. play/pause/speed/scenario/balancer
-    come with the sim."""
+    are not done yet (the balancer switch is MP_BALANCER, at start)."""
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["reset", "test_boost"]
@@ -91,25 +103,55 @@ async def send_or_fail(ws, text):
         return False
 
 
+def evening_source(source, balancer):
+    """("sim", run) or ("mock", None). A sim that fails to load falls back to the mock, loudly."""
+    if source == "mock":
+        return "mock", None
+    if source != "sim":
+        raise ValueError(f"MP_STATE must be sim or mock, not {source!r}")
+    try:
+        return "sim", load_run(balancer=balancer)
+    except Exception:
+        log.exception("sim: could not run sim/ - falling back to the mock State (server/mock_state.py)")
+        return "mock", None
+
+
 class Hub:
     """Everything the server keeps in memory. Only the event loop touches it, so no locks
     (vision.tiers is not thread-safe; async handlers all run on the one event loop)."""
 
-    def __init__(self):
-        self.evening = MockEvening()
+    def __init__(self, source="sim", balancer=True):
+        self.zones = load_zones()  # shared/scenarios/saturday.json, for the sim and the mock alike
+        self.source, self.sim_run = evening_source(source, balancer)
+        self.balancer = balancer and self.source == "sim"
+        self.evening_no = 1
+        self.evening = self.new_evening()
         # vision/README.md: a zone's readings must come from one source, in ts order, so
         # one TierEngine per source; the zone's tier is the most severe of them.
         self.engines = {}        # source -> TierEngine
-        self.tiers = {}          # zone_id -> tier, shown in State.zones[].tier
+        self.tiers = {}          # zone_id -> tier from the sensors
         self.alerts = []         # Alert (contract #6), shown in State.alerts
         self.dashboards = set()  # open /ws/dashboard sockets
-        self.phones = Phones(self.evening.zones)
+        self.phones = Phones(self.zones)
         self.state = self.build_state()
+
+    def new_evening(self):
+        if self.sim_run is not None:
+            return SimEvening(self.zones, self.sim_run, self.evening_no)
+        return MockEvening(self.zones)
+
+    def tiers_now(self):
+        """zone_id -> tier for rule 1: the sensors' tier, or the State's when that is worse
+        (the sim's own density tier is in the State's zones)."""
+        shown = {z["id"]: z["tier"] for z in self.state["zones"]}
+        return {zid: worst_tier(shown.get(zid, "normal"), self.tiers.get(zid, "normal"))
+                for zid in shown.keys() | self.tiers.keys()}
 
     def base_state(self):
         """The evening's State plus the boosts meant for phones, before the phones are counted in."""
         state = self.evening.state(tiers=self.tiers, alerts=self.alerts)
-        state["boosts"] += self.phones.state_boosts(state["t"], self.tiers)
+        # The zones' tiers here already include the sensors' (and the sim's own); rule 1 uses them.
+        state["boosts"] += self.phones.state_boosts(state["t"], {z["id"]: z["tier"] for z in state["zones"]})
         return state
 
     def build_state(self):
@@ -129,7 +171,8 @@ class Hub:
     def reset(self):
         """POST /api/control reset: the same deterministic evening from t = 0 (seed 42).
         Tiers and alerts go too: with t back at 0, the old engines would see time run backwards."""
-        self.evening = MockEvening()
+        self.evening_no += 1
+        self.evening = self.new_evening()  # the sim is not computed again: same run, from t = 0
         self.engines.clear()
         self.tiers.clear()
         self.alerts.clear()
@@ -151,6 +194,9 @@ class Hub:
 
     async def tick(self):
         self.evening.step()
+        # The sim's balancer: its boosts go to the phones when they start (rules 1-5 in phones.py).
+        for boost in self.evening.new_boosts():
+            self.phones.add_phone_boost(boost)
         base = self.base_state()
         to_phones = {}  # attendee_id -> messages, sent in order on that phone's socket
         for attendee_id, message in self.phones.plan(base):
@@ -183,9 +229,27 @@ class Hub:
             await self.tick()
 
 
-def create_app():
-    """One app = one Hub. Tests build a fresh app each; uvicorn uses `app` below."""
-    hub = Hub()
+def mount_phone_page(app):
+    """/p = web/out/p/index.html; its scripts and CSS ask for /_next/static/..., so that goes too.
+    Only /p: /ops and /sponsor run on the laptop (:3000), never through the tunnel."""
+    page, assets = WEB_OUT / "p", WEB_OUT / "_next"
+    if not (page / "index.html").is_file() or not assets.is_dir():
+        log.warning("web/out/p is missing: /p is not served (build it with `npm run build` in web/)")
+        return False
+    app.mount("/p", StaticFiles(directory=page, html=True), name="phone_page")
+    app.mount("/_next", StaticFiles(directory=assets), name="next_assets")
+    return True
+
+
+def create_app(source=None, balancer=None):
+    """One app = one Hub. Tests build a fresh app each; uvicorn uses `app` below.
+    source: "sim" or "mock" (default: MP_STATE, else sim); balancer: default MP_BALANCER, else on."""
+    source = source or os.environ.get("MP_STATE", "sim")
+    if balancer is None:
+        balancer = os.environ.get("MP_BALANCER", "on").lower() not in ("off", "0", "false", "no")
+    hub = Hub(source, balancer)
+    log.info("State from %s%s", hub.source, f" (balancer {'on' if hub.balancer else 'off'})"
+             if hub.source == "sim" else "")
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):
@@ -205,9 +269,18 @@ def create_app():
     async def get_state():
         return hub.state
 
+    zone_ids = {z["id"] for z in hub.zones}
+
+    def check_zone(zone_id):
+        if zone_id is not None and zone_id not in zone_ids:
+            raise HTTPException(422, f"unknown zone_id {zone_id!r}")
+
     @app.post("/api/sensor")
     async def sensor(reading: SensorReading, request: Request):
         ops_only(request)
+        # A zone that is not in the scenario would get a tier nobody sees on the map:
+        # 422, and vision's SensorSink prints why (e.g. a stale zone_id in vision/cameras.json).
+        check_zone(reading.zone_id)
         # The new tier and alert reach /ws/dashboard with the next tick (<= 0.5 s).
         return {"tier": hub.on_reading(reading.model_dump())}
 
@@ -218,7 +291,7 @@ def create_app():
             hub.reset()
             return {"ok": True, "t": hub.evening.t, "clock": hub.state["clock"]}
         t = hub.evening.t
-        boost, reason = hub.phones.create_test_boost(t, hub.tiers)
+        boost, reason = hub.phones.create_test_boost(t, hub.tiers_now())
         if boost is None:
             return {"ok": False, "reason": reason}
         # Offers go out with the next tick (<= 0.5 s). Phones that had an offer in the last
@@ -233,12 +306,6 @@ def create_app():
             raise HTTPException(404, f"unknown alert_id {alert_id!r}")
         # Idempotent: a double click on /ops is not an error.
         return {"ok": True, "alert_id": alert_id, "already": already}
-
-    zone_ids = {z["id"] for z in hub.evening.zones}
-
-    def check_zone(zone_id):
-        if zone_id is not None and zone_id not in zone_ids:
-            raise HTTPException(422, f"unknown zone_id {zone_id!r}")
 
     @app.post("/api/join")
     async def join(req: JoinRequest):
@@ -289,6 +356,7 @@ def create_app():
         finally:
             hub.dashboards.discard(ws)
 
+    mount_phone_page(app)  # after the routes: /api and /ws are matched first
     return app
 
 

@@ -1,7 +1,8 @@
 """Phones: POST /api/join, WS /ws/attendee/{id}, POST /api/event (shared/contracts.md #4, #5).
 
 Phones get only the boosts registered for them with add_phone_boost(): the test boost from
-POST /api/control now, the balancer later. The mock evening's own boosts stay on /ops for the
+POST /api/control, and the boosts of the sim's balancer (server/sim_evening.py, handed over by
+Hub.tick when their starts_t comes). The mock evening's own boosts stay on /ops for the
 simulated crowd: at speed 60 they come every 30 real seconds, and if they went to phones they
 would use up the 3 offers of rule 3 in the first minute of the demo.
 
@@ -17,7 +18,7 @@ tells phones when a boost they hold has ended. Hard rules enforced here (CLAUDE.
 from collections import Counter
 from dataclasses import dataclass, field
 
-from server.mock_state import COST_PER_VISIT_LEI, clock
+from server.evening import COST_PER_VISIT_LEI, clock
 from vision.fraud import FraudDetector
 from vision.tiers import TIER_LEVEL
 
@@ -26,8 +27,10 @@ MIN_GAP_S = 30 * 60     # rule 3: simulated seconds between two offers
 MAX_SHARE = 0.2         # rule 2: share of a zone's people a boost may target
 MINORS = {"<16", "16-17"}
 
-# Test boost (POST /api/control): the mock's busy bar -> quiet bar, 15 simulated minutes.
-TEST_FROM, TEST_TO = "bar_main_1", "bar_east_2"
+# Test boost (POST /api/control): the main stage (hot in the sim and in the mock) -> the food
+# court (cold in both), 15 simulated minutes. Its target is not the camera's zone (stage_east),
+# so a camera alert does not block the demo button.
+TEST_FROM, TEST_TO = "stage_main", "food_court_a"
 TEST_LEN_S = 900
 TEST_MAX_CLAIMS = 100
 TEST_REWARD = {"label": "2 la 1 la limonada", "value_lei": 15, "sponsor_id": "sp_drinks", "alcohol": False}
@@ -80,7 +83,7 @@ class Phones:
     def _new_evening(self):
         """Everything that belongs to one evening; attendees and sockets stay."""
         self.fraud = FraudDetector(self.zones)
-        self.phone_boosts = {}    # boost_id -> Boost meant for phones (test boost, later the balancer)
+        self.phone_boosts = {}    # boost_id -> Boost meant for phones (test boost, sim balancer)
         self.boosts = {}          # boost_id -> copy of the Boost as last seen in a State
         self.active = set()       # phone boost ids active in the last State
         self.offered = Counter()  # boost_id -> phones offered
