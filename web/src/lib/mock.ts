@@ -8,7 +8,7 @@ export const mockState: State = {
     { id: "stage_main", count: 41200, density: 1.37, load: .69, wait_s: 0, tier: "normal", trend: .004, pressure: .003 },
     { id: "stage_east", count: 18800, density: 1.12, load: .56, wait_s: 0, tier: "normal", trend: -.002, pressure: .001 },
     { id: "food_court_a", count: 9600, density: 1.2, load: .6, wait_s: 240, tier: "normal", trend: .001, pressure: .002 },
-    { id: "bar_east_2", count: 7200, density: .6, load: .3, wait_s: 180, tier: "normal", trend: .001, pressure: .001 },
+    { id: "bar_east", count: 7200, density: .6, load: .3, wait_s: 180, tier: "normal", trend: .001, pressure: .001 },
     { id: "chill_garden", count: 12800, density: .64, load: .32, wait_s: 0, tier: "normal", trend: 0, pressure: .001 },
     { id: "sponsor_lounge", count: 4100, density: .41, load: .205, wait_s: 0, tier: "normal", trend: .002, pressure: .001 },
   ], boosts: [], alerts: [],
@@ -19,7 +19,7 @@ export const zoneMeta: Record<string, { name: string; type: string; polygon: [nu
   stage_main: { name: "Main stage", type: "stage", polygon: [[40, 35], [245, 35], [245, 150], [40, 150]] },
   stage_east: { name: "East stage", type: "stage", polygon: [[290, 35], [440, 35], [440, 145], [290, 145]] },
   food_court_a: { name: "Food court", type: "food", polygon: [[52, 205], [172, 205], [172, 288], [52, 288]] },
-  bar_east_2: { name: "East bar", type: "bar", polygon: [[205, 205], [310, 205], [310, 288], [205, 288]] },
+  bar_east: { name: "East bar", type: "bar", polygon: [[205, 205], [310, 205], [310, 288], [205, 288]] },
   chill_garden: { name: "Chill garden", type: "chill", polygon: [[342, 190], [455, 190], [455, 290], [342, 290]] },
   sponsor_lounge: { name: "Partner lounge", type: "sponsor", polygon: [[175, 325], [315, 325], [315, 395], [175, 395]] },
 };

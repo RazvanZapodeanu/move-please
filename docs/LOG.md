@@ -132,3 +132,7 @@ Done: /p (web/src/app/p/page.tsx) vorbeste protocolul serverului: adresa din loc
 Decided: aspectul paginii ramane al lui Dev B, se schimba doar fluxul; promotiile din /sponsor (localStorage) raman locale pe card; grupa de varsta nu are valoare implicita (altfel primul join ar bloca "18+", regula 4)
 Didn't work: singura eroare din consola e /favicon.ico 404 (exportul nu are favicon), inofensiva
 Next: punctele 2-5 (bar_east, /ops, peak with/without, ceas 18:00); test prin cloudflared pe un telefon real
+
+## Sambata 17:52 (Dev C, integrator, in web/)
+Done: web/src/lib/mock.ts: bar_east_2 -> bar_east (zoneMeta si mockState); zoneMeta are acum exact cele 6 id-uri din saturday.json, deci East Bar apare pe harta din /ops; export refacut
+Next: punctul 3 (/ops: densitati, lei, vizite, cost recompense)
