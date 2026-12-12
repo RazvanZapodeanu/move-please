@@ -1,6 +1,7 @@
 "use client";
 import { useDashboard } from "@/components/use-dashboard";
 import { zoneMeta } from "@/lib/mock";
+import { usePromotions } from "@/lib/promotions";
 
 const tierStyle = {
   normal: { color: "#79e5b3", label: "Normal", icon: "●" },
@@ -12,6 +13,7 @@ const fmt = (n: number) => new Intl.NumberFormat("en-US").format(n);
 
 export default function OpsPage() {
   const { state, connected } = useDashboard();
+  const promotions = usePromotions().filter((promotion) => promotion.status === "active");
   const polygons = Object.entries(zoneMeta);
   return <main className="min-h-screen px-5 py-6 md:px-10 md:py-8">
     <header className="mx-auto flex max-w-[1480px] items-center justify-between">
@@ -46,6 +48,7 @@ export default function OpsPage() {
           </div>
           <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-800 pt-4"><div><div className="eyebrow">VERIFIED VISITS</div><div className="mt-1 text-xl font-semibold">{fmt(state.metrics.sponsor_visits)}</div></div><div><div className="eyebrow">REWARD SPEND</div><div className="mt-1 text-xl font-semibold">₺{fmt(state.metrics.reward_cost_lei)}</div></div></div>
         </div>
+        {promotions.length > 0 && <div className="panel p-5"><div className="eyebrow">ACTIVE BOOSTS</div><div className="mt-3 space-y-3">{promotions.map((promotion) => <div key={promotion.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3"><div className="flex items-center justify-between gap-2"><div className="text-sm font-semibold">{promotion.reward.label}</div><span className="rounded-full bg-emerald-950 px-2 py-1 text-[9px] text-emerald-300">ACTIVE</span></div><div className="mt-1 text-xs text-slate-400">{promotion.sponsor_name} → {zoneMeta[promotion.to_zone]?.name ?? promotion.to_zone}</div><div className="mt-2 text-[10px] text-slate-500">{promotion.from_zones.map((id) => zoneMeta[id]?.name ?? id).join(", ")} · {Math.round(promotion.target_fraction * 100)}% target{promotion.min_age === 18 ? " · 18+ ONLY" : ""}</div></div>)}</div></div>}
         <div className="panel p-5"><div className="flex items-center justify-between"><div className="eyebrow">ZONE SNAPSHOT</div><span className="text-[10px] text-slate-500">updates at 2 Hz</span></div><div className="mt-3 divide-y divide-slate-800">{state.zones.map((zone) => { const status = tierStyle[zone.tier]; const name = zoneMeta[zone.id]?.name ?? zone.id; return <div key={zone.id} className="flex items-center justify-between py-3"><div><div className="text-sm font-medium">{name}</div><div className="mt-1 text-xs text-slate-500">{fmt(zone.count)} people · wait {Math.round(zone.wait_s / 60)}m</div></div><div className="text-right"><div className="text-sm font-semibold tabular-nums">{Math.round(zone.load * 100)}%</div><div className="mt-1 text-[10px]" style={{ color: status.color }}>{status.icon} {status.label}</div></div></div>; })}</div></div>
         </aside>
       </div>
