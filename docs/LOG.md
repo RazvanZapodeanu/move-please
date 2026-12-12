@@ -126,3 +126,9 @@ Done: pasii de pornire pe laptop (server + /ops live) in server/README.md, secti
 Decided: pasii raman in server/README.md, nu doar in chat, ca sa-i gaseasca oricine porneste demo-ul
 Didn't work: conexiunea live din browser nu am vazut-o (fara browser aici); pagina randata pe server arata "Mock state · awaiting WebSocket" pana se conecteaza clientul, ceea ce e normal
 Next: Razvan: porneste dupa pasii din README si confirma pastila "Live · WebSocket" pe /ops; Dev B: /p (lista din server/README.md) si zoneMeta bar_east_2 -> bar_east
+
+## Sambata 17:49 (Dev C, integrator, in web/ la cererea lui Razvan)
+Done: /p (web/src/app/p/page.tsx) vorbeste protocolul serverului: adresa din location (merge si prin tunel), grupa de varsta + "Yes, send offers"/"No thanks" explicit -> POST /api/join (opt_in, zone_id din ?zone=), join din nou la fiecare reconectare, socket doar pentru hello/boost/boost_end, accept/decline/claim prin POST /api/event (codul rotit in `code`), ora din expires_clock; export static refacut (web/out, fara NEXT_PUBLIC_WS_URL). Test in Edge headless (Playwright, script local) pe uvicorn: 13/13 pasi ok (boost balancer 13,6 s dupa join, boost de test in 0,08 s, accept + claim vazute pe /ops, reload, No thanks/Turn on, <16, boost_end la warning)
+Decided: aspectul paginii ramane al lui Dev B, se schimba doar fluxul; promotiile din /sponsor (localStorage) raman locale pe card; grupa de varsta nu are valoare implicita (altfel primul join ar bloca "18+", regula 4)
+Didn't work: singura eroare din consola e /favicon.ico 404 (exportul nu are favicon), inofensiva
+Next: punctele 2-5 (bar_east, /ops, peak with/without, ceas 18:00); test prin cloudflared pe un telefon real

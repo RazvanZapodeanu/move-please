@@ -147,14 +147,14 @@ Fara corp. Raspunde `{"ok": true, "alert_id": "al_0001", "already": false}`; un 
 
 Serverul monteaza `web/out/p` la `/p` si `web/out/_next` la `/_next` (scripturile si CSS-ul paginii), daca exista; altfel scrie un avertisment si porneste fara `/p`. Un singur quick tunnel spre `:8000` acopera deci pagina, `/api/join`, `/api/event` si `/ws/attendee`. `/ops` si `/sponsor` din acelasi export **nu** sunt montate: raman pe laptop, pe `:3000`.
 
-**Pentru Dev B, ce lipseste in `/p` (`web/src/app/p/page.tsx`) ca sa mearga cu serverul** (verificat pe exportul din `web/out` de la 724322c):
-1. URL-ul serverului vine din `NEXT_PUBLIC_WS_URL`, pus la build. Exportul din repo e construit fara el, deci pagina ramane in „DEMO MODE”. Prin tunel adresa e aleatoare, asa ca pagina ar trebui sa ia baza din `window.location` (`wss://` + host) cand variabila lipseste.
-2. Pagina deschide direct `WS /ws/attendee/{id}`, fara `POST /api/join` inainte. Serverul refuza handshake-ul (4404) pana la join, care trebuie sa contina `age_band` si `opt_in: true` dupa un „Da” explicit (regula 3).
-3. Deciziile pleaca pe socket, iar serverul le ignora; ele trebuie trimise ca `POST /api/event` (`accept`, `decline`, `claim`). „Confirm visit” trimite acum `checkin` cu `claim_code`, dar serverul asteapta `claim`, cu codul in campul `code`.
-4. `expires_t` e in secunde simulate, nu timestamp Unix. Pentru ora, pagina ar trebui sa foloseasca `expires_clock`, iar pentru numele zonei `to_zone_name`.
-5. `hello` (ofertele deschise la reload) si `boost_end` (oferta inchisa, de exemplu pentru regula 1) nu sunt tratate: o oferta incheiata ramane pe ecran.
+**Cum vorbeste `/p` cu serverul** (`web/src/app/p/page.tsx`, refacuta pe 12 dec, 17:50):
+1. **Adresa serverului** e originea paginii (`location`): `http(s)://host` pentru `POST`, `ws(s)://host` pentru socket. Acelasi export merge deci pe `127.0.0.1:8000` si prin orice URL de quick tunnel (`https` → `wss`). Doar sub `next dev` (portul 3000), unde in spate nu e serverul, foloseste `NEXT_PUBLIC_WS_URL` (implicit `ws://127.0.0.1:8000`). Exportul se construieste **fara** variabila: `npm run build` intr-o fereastra in care nu ai setat-o.
+2. **Join:** pagina cere grupa de varsta (fara valoare implicita) si un „Yes, send offers” / „No thanks” explicit, apoi trimite `POST /api/join` cu `opt_in` si `zone_id` din QR (`/p/?zone=stage_main`; o zona necunoscuta devine `null`). Alegerea se tine in `localStorage`, deci un reload reintra singur. Pagina face din nou join la fiecare reconectare (si dupa un restart al serverului). Grupa de varsta ramane cea de la primul join (regula 4). Ofertele se pot opri sau porni oricand („Turn off” / „Turn on”).
+3. **Socket-ul** doar primeste: `hello` (reafiseaza oferta deschisa), `boost` (card nou, flash, sunet dupa primul tap) si `boost_end` (cardul dispare, apare „Oferta s-a incheiat.”).
+4. **Deciziile** pleaca prin `POST /api/event`: `accept`, `decline`, `claim` (cu codul rotit in `code`). Refuzurile serverului apar ca text neutru pe card (de exemplu, pentru `ended`: „This offer has ended.”).
+5. **Ora** de pe card e `expires_clock`, iar locul e `to_zone_name`.
 
-Formatul exact e mai sus, in „Telefonul: join, oferte, accept, claim”. Dupa schimbari: `npm run build` in `web/` si commit la `web/out`, iar serverul o serveste fara alte modificari.
+**Testat** cu Edge headless (Playwright, script local in afara repo-ului) pe exportul servit de uvicorn: boost-ul balancer-ului ajunge la 13,6 s dupa join (`t` = 870); boost-ul de test ajunge in 0,08 s; accept, apoi claim dupa 2 s, iar `/ops` vede (1, 1, 1); reload-ul reintra singur; „No thanks” nu primeste nimic, iar dupa „Turn on” primeste oferta deschisa; „<16” nu primeste nimic; warning pe zona tinta → `boost_end` si cardul dispare. In consola singura eroare e `/favicon.ico` 404 (exportul nu are favicon). **Netestat:** prin cloudflared si pe un iPhone real.
 
 ## 127.0.0.1, nu localhost (Windows)
 
