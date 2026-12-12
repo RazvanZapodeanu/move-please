@@ -5,9 +5,11 @@ Each step, for every zone:
     trend = BETA * (level - previous level) + (1 - BETA) * trend
     load in 15 min = level + trend * (900 s / step length)
 
+Shown on /ops for the team ("in 15 min: X%"); the balancer starts on the load now (sim/run.py).
+
 Why Holt and not a plain EWMA: an EWMA alone lags behind a crowd that keeps growing, so the
-balancer would start late, exactly when a headliner fills the main stage. The trend term
-extrapolates that growth. BETA is smaller than ALPHA so one noisy step does not swing a
+forecast would show a headliner filling the main stage late. The trend term extrapolates that
+growth. BETA is smaller than ALPHA so one noisy step does not swing a
 15-minute extrapolation (one step of 10 s is multiplied by 90).
 """
 

@@ -132,14 +132,16 @@ def test_real_run_follows_the_contract(run):
         assert b["targets"] >= b["claimed"] >= 0
 
 
-def test_real_run_has_the_15_minute_forecast_and_the_balancer_starts_on_it(run):
-    """sim/forecast.py: every zone carries load_15m; the first boost leaves stage_main before its
-    load reaches 0.85, because its forecast is already over."""
+def test_real_run_shows_the_forecast_but_the_balancer_starts_on_the_load_now(run):
+    """sim/forecast.py: every zone carries load_15m, for /ops only; the first boost leaves
+    stage_main once its load now is over 0.85, not when its forecast is."""
     assert all("load_15m" in z for step in run["steps"] for z in step["zones"])
     first = run["boosts"][0]
     step = run["steps"][first["starts_t"] // run["dt_s"]]
     main = next(z for z in step["zones"] if z["id"] == first["from_zones"][0])
-    assert main["load"] <= 0.85 < main["load_15m"]
+    assert main["load"] > 0.85
+    before = run["steps"][first["starts_t"] // run["dt_s"] - 1]
+    assert next(z for z in before["zones"] if z["id"] == main["id"])["load_15m"] > 0.85  # forecast was over earlier
 
 
 def test_real_balancer_boosts_stay_within_20_percent(run):
@@ -346,7 +348,7 @@ def test_the_live_balancer_plans_nothing_to_a_zone_the_camera_has_in_warning(run
 
 def test_after_the_demo_loop_no_boost_goes_to_the_zone_the_camera_has_in_warning(run):
     """The review's case: camera warning on stage_east, the demo loop, then the balancer's first
-    boosts (t = 650 on, stage_east among their targets without the camera). Before, the loop
+    boosts (t = 860 on, stage_east among their targets without the camera). Before, the loop
     cleared the tier and 1 -> 5 boosts to stage_east showed up for ~7 s."""
     hub = server.main.Hub(source="sim", balancer=True, loop=True)
     hub.phones.join({"attendee_id": "a_1", "age_band": "18+", "opt_in": True, "zone_id": None}, 0)
@@ -445,9 +447,9 @@ def test_real_evening_without_is_worse_than_with(run):
     ev = SimEvening(ZONES, run, baseline=off)
     ev.t = ev.end_t
     m = ev.state()["metrics"]
-    # what `python -m sim.run` prints for seed 42: OFF 3.4610, ON 2.9742 (balancer on the 15-minute
-    # forecast; 2.8800 on the load now: it starts later and spends fewer of rule 3's 3 offers early)
-    assert round(m["peak_density_without"], 4) == 3.4610 and round(m["peak_density"], 4) == 2.9742
+    # what `python -m sim.run` prints for seed 42: OFF 3.4610, ON 2.8800 (balancer on the load now;
+    # 2.9742 when it started on the 15-minute forecast, which spent rule 3's 3 offers early)
+    assert round(m["peak_density_without"], 4) == 3.4610 and round(m["peak_density"], 4) == 2.8800
 
 
 def test_hub_sends_peak_without():

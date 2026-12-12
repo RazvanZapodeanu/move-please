@@ -43,11 +43,11 @@ function ZoneDetails({ zone, state, onClose }: { zone: Zone; state: State; onClo
   const into = sum(state.boosts.filter((b) => b.to_zone === zone.id), (b) => b.from_zones.join(","));
   const alerts = state.alerts.filter((a) => a.zone_id === zone.id);
   const name = (id: string) => zoneMeta[id]?.name ?? id;
-  // The balancer's thresholds (sim/run.py): source over 85% now or in 15 min, destination under 50%,
-  // and never a zone in warning or critical (rule 1).
+  // The balancer's thresholds (sim/run.py): source over 85% now, destination under 50%, and never a
+  // zone in warning or critical (rule 1). The 15-minute forecast is shown for the team only.
   const blocked = zone.tier === "warning" || zone.tier === "critical";
   const role = blocked ? "Closed to offers: tier warning or above (rule 1)"
-    : Math.max(zone.load, zone.load_15m ?? zone.load) > 0.85 ? "Source: over 85% now or in 15 min"
+    : zone.load > 0.85 ? "Source: over 85% now"
     : zone.load < 0.5 ? "Possible destination: under 50%" : "Neither source nor destination";
   const trend = zone.trend * 100; // load points per minute
   const facts: [string, string][] = [

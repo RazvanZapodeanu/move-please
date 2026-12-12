@@ -1,4 +1,5 @@
-"""15-minute load forecast (sim/forecast.py) and the balancer starting on it (sim/run.py)."""
+"""15-minute load forecast (sim/forecast.py), shown on /ops; the balancer starts on the load now,
+and on the forecast only with forecast=True (comparison)."""
 
 import numpy as np
 import pytest
@@ -59,6 +60,15 @@ def test_balancer_starts_on_the_forecast_before_the_load_reaches_0_85(first_half
     at_start = next(s for s in with_fc if s.t == first_fc)
     main = next(z for z in at_start.zones if z["id"] == "stage_main")
     assert main["load"] <= 0.85 < main["load_15m"]
+
+
+def test_by_default_the_balancer_starts_on_the_load_now(first_half_hour):
+    _, without_fc = first_half_hour
+    default = simulate(30, balancer=True)
+    assert [s.boosts for s in default] == [s.boosts for s in without_fc]
+    first = min(b["starts_t"] for s in default for b in s.boosts)
+    at_start = next(s for s in default if s.t == first)
+    assert next(z for z in at_start.zones if z["id"] == "stage_main")["load"] > 0.85
 
 
 def test_every_zone_in_the_state_carries_its_forecast_and_trend(first_half_hour):

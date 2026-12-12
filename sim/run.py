@@ -90,12 +90,15 @@ class Evening:
     camera has in warning (rule 1). Without sensor tiers the steps are exactly simulate()'s (same
     seed, same random draws).
 
-    forecast=False: the balancer reacts to the load now, not to the 15-minute forecast (the
-    behavior before the forecast; kept for comparison and tests).
+    The balancer starts on the load now (> 0.85, off under 0.75). Every zone also carries its
+    15-minute forecast (load_15m, sim/forecast.py), shown on /ops for the team only.
+    forecast=True: the balancer starts on max(load, load_15m) instead. Tried as the default on
+    Saturday: on the full evening it starts earlier but the peak is higher (2.97 against 2.88),
+    because it spends the 3 offers per person of rule 3 early. Kept for comparison and tests.
     """
 
     def __init__(self, minutes: int | None = None, *, scenario: str = "saturday", balancer: bool = True,
-                 seed: int | None = None, forecast: bool = True):
+                 seed: int | None = None, forecast: bool = False):
         scenario_data = load_scenario(scenario)
         self.scenario_data = scenario_data
         self.seed = int(scenario_data.get("seed", SEED) if seed is None else seed)
@@ -154,8 +157,8 @@ class Evening:
         loads = people / self.capacities
         self.peak_density = max(self.peak_density, float(density.max()))
         load_15m = self.forecaster.update(loads)
-        # The balancer starts on the 15-minute forecast, never below the load now: a zone already
-        # over 0.85 still counts as hot even when its forecast is falling.
+        # The balancer starts on the load now. With forecast=True (comparison only) it starts on the
+        # 15-minute forecast, never below the load now.
         trigger = np.maximum(loads, load_15m) if self.forecast else loads
         boosts = []
         hot = int(np.argmax(trigger))
@@ -251,7 +254,7 @@ class Evening:
 
 
 def simulate(minutes: int | None = None, *, scenario: str = "saturday", balancer: bool = True,
-             seed: int | None = None, forecast: bool = True) -> list[State]:
+             seed: int | None = None, forecast: bool = False) -> list[State]:
     """The whole evening at once (see Evening)."""
     evening = Evening(minutes, scenario=scenario, balancer=balancer, seed=seed, forecast=forecast)
     return [evening.step() for _ in range(evening.steps + 1)]
