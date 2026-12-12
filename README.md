@@ -11,7 +11,7 @@ Load balancer de multime, in timp real, pentru festivaluri (Hackstage 2026). Can
 
 **Problema.** La Beach, Please! 2026, in ziua a treia, au fost 155.000 de participanti intr-o singura zi ([Zile si Nopti, 12 iulie 2026](https://zilesinopti.ro/?p=867524)). La o asemenea multime, o zona care se umple peste limita devine un risc de siguranta, iar zonele libere din jur raman nefolosite. Seara noastra simulata are aceeasi marime: 155.000 de oameni.
 
-**Demo live:** https://mike-drag-allowed-promoted.trycloudflare.com/ops/ (telefoanele: aceeasi adresa, cu `/p/` la final). Linkul e temporar si merge doar cat ruleaza laptopul cu serverul.
+**Demo live:** https://laugh-derek-marks-sandwich.trycloudflare.com/ops/ (telefoanele: https://laugh-derek-marks-sandwich.trycloudflare.com/p/). Linkul e temporar si merge doar cat ruleaza laptopul cu serverul.
 
 ## Ce merge acum
 
