@@ -8,6 +8,8 @@ Din radacina repo-ului:
 ..\.venv\Scripts\python.exe -m pytest server/ -q
 ```
 
+Toate testele repo-ului (simularea are testele in `tests/`, la radacina; `sim/` nu are teste), ~4,5 min: `..\.venv\Scripts\python.exe -m pytest -q tests server vision`.
+
 Comutatoare (variabile de mediu, citite la pornire; in PowerShell: `$env:MP_STATE="mock"` inainte de uvicorn, `Remove-Item Env:MP_STATE` ca sa revii):
 
 | Variabila | Valori | Ce face |
@@ -36,6 +38,8 @@ npm run dev
 ```
 
 `npm ci` e nevoie doar o data (instaleaza din `package-lock.json`). Variabila trebuie setata in aceeasi fereastra, inainte de `npm run dev`, pentru ca Next.js o pune in pagina la compilare. Deschide `http://localhost:3000/ops`: pastila din dreapta sus trebuie sa arate „Live · WebSocket”, iar ora sa avanseze (un minut simulat pe secunda). Optional, intr-o a treia fereastra, in radacina: `..\.venv\Scripts\python.exe -m vision.run --replay vision\replays\cam_square_spike.jsonl` (camera pe `stage_east`: advisory, apoi warning cu alerta pe `/ops`). Ca sa reiei seara de la 18:00: `Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/control -ContentType "application/json" -Body '{"action":"reset"}'`.
+
+**Daca `/ops` merge o data si apoi da 404** (pagina si fisierele din `/_next/static/...`): in `web/.next` au ramas fisiere de la un `npm run build` rulat in `web/` cat timp mergea `npm run dev`, pentru ca amandoua folosesc acelasi folder. Opreste `npm run dev` (Ctrl+C), sterge cache-ul cu `Remove-Item -Recurse -Force .next` (in `web`) si porneste din nou `npm run dev`. Pe viitor: `npm run build` doar cu `npm run dev` oprit.
 
 ## Ce merge acum
 

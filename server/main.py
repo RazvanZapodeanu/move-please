@@ -17,7 +17,7 @@ import logging
 import os
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -246,6 +246,9 @@ class Hub:
 def mount_phone_page(app):
     """/p = web/out/p/index.html; its scripts and CSS ask for /_next/static/..., so that goes too.
     Only /p: /ops and /sponsor run on the laptop (:3000), never through the tunnel."""
+    # Browsers ask for /favicon.ico by themselves and the export has none: 204 ("no icon")
+    # instead of a 404 that shows up as an error in the phone's console.
+    app.add_api_route("/favicon.ico", lambda: Response(status_code=204), include_in_schema=False)
     page, assets = WEB_OUT / "p", WEB_OUT / "_next"
     if not (page / "index.html").is_file() or not assets.is_dir():
         log.warning("web/out/p is missing: /p is not served (build it with `npm run build` in web/)")

@@ -247,6 +247,7 @@ def test_phone_page_is_served_from_the_static_export():
         # /ops and /sponsor stay on the laptop (:3000): not through the tunnel
         assert client.get("/ops/").status_code == 404
         assert client.get("/sponsor/").status_code == 404
+        assert client.get("/favicon.ico").status_code == 204   # no icon, and no 404 in the console
 
 
 # ------------------------------------------------------------------ reward spend
