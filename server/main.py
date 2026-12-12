@@ -8,6 +8,7 @@ is the fallback. Environment switches, read when the app is created:
     MP_STATE=sim|mock     sim by default; if sim/ fails to load, the mock is used and logged
     MP_BALANCER=on|off    the sim's balancer (on by default); off = the evening "without us"
     MP_LOOP=on|off        on by default: the sim evening starts again by itself once nothing moves
+    MP_DEMO_AUTO=on|off   on by default: each phone gets test offers by itself (phones.auto_offers)
 Phones (join, offers, accept/claim, anti-fraud) live in server/phones.py. /p (phones), /ops and
 /sponsor (view only) are the static export in web/out, so one quick tunnel to :8000 covers them all.
 """
@@ -16,6 +17,7 @@ import contextlib
 import json
 import logging
 import os
+import time
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
@@ -121,12 +123,13 @@ class Hub:
     """Everything the server keeps in memory. Only the event loop touches it, so no locks
     (vision.tiers is not thread-safe; async handlers all run on the one event loop)."""
 
-    def __init__(self, source="sim", balancer=True, loop=True):
+    def __init__(self, source="sim", balancer=True, loop=True, demo_auto=False):
         self.zones = load_zones()  # shared/scenarios/saturday.json, for the sim and the mock alike
         self.source, self.sim_run = evening_source(source, balancer)
         self.balancer = balancer and self.source == "sim"
         self.baseline = self.load_baseline()
         self.loop = loop
+        self.demo_auto = demo_auto
         self.evening_no = 1
         self.evening = self.new_evening()
         # vision/README.md: a zone's readings must come from one source, in ts order, so
@@ -233,6 +236,11 @@ class Hub:
         for attendee_id, message in self.phones.plan(base):
             to_phones.setdefault(attendee_id, []).append(message)
         self.state = self.phones.overlay(base)
+        if self.demo_auto:
+            # After plan: a phone the balancer has just reached waits its 30 s (rule 3) before a
+            # demo offer is even made, so the demo offer never sits unsent, losing its time. New
+            # demo offers go out with the next tick. Real seconds: speed, loops and resets aside.
+            self.phones.auto_offers(time.monotonic(), self.evening.t, self.tiers_now())
         text = json.dumps(self.state)  # serialize once, send the same text to every dashboard
         await asyncio.gather(*(self._send_dashboard(ws, text) for ws in list(self.dashboards)),
                              *(self._send_phone(a, msgs) for a, msgs in to_phones.items()))
@@ -286,19 +294,22 @@ def env_on(name):
     return os.environ.get(name, "on").lower() not in ("off", "0", "false", "no")
 
 
-def create_app(source=None, balancer=None, loop=None):
+def create_app(source=None, balancer=None, loop=None, demo_auto=None):
     """One app = one Hub. Tests build a fresh app each; uvicorn uses `app` below.
     source: "sim" or "mock" (default: MP_STATE, else sim); balancer: default MP_BALANCER, else on;
-    loop: default MP_LOOP, else on."""
+    loop: default MP_LOOP, else on; demo_auto: default MP_DEMO_AUTO, else on."""
     source = source or os.environ.get("MP_STATE", "sim")
     balancer = env_on("MP_BALANCER") if balancer is None else balancer
     loop = env_on("MP_LOOP") if loop is None else loop
-    hub = Hub(source, balancer, loop)
+    demo_auto = env_on("MP_DEMO_AUTO") if demo_auto is None else demo_auto
+    hub = Hub(source, balancer, loop, demo_auto)
     if hub.source == "sim":
         looping = f", loop at t = {hub.evening.loop_t}" if hub.loop else ", no loop"
         log.info("State from sim (balancer %s%s)", "on" if hub.balancer else "off", looping)
     else:
         log.info("State from mock")
+    log.info("Demo offers (MP_DEMO_AUTO): %s", "on, ~15 s after a phone opens /p, then every ~60 s"
+             if demo_auto else "off")
 
     @contextlib.asynccontextmanager
     async def lifespan(_app):

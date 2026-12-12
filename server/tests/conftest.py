@@ -4,3 +4,5 @@ Tests of the sim source ask for it: create_app(source="sim") (server/tests/test_
 import os
 
 os.environ["MP_STATE"] = "mock"
+# Demo offers come by themselves after 15 s; tests that want them ask: create_app(demo_auto=True).
+os.environ["MP_DEMO_AUTO"] = "off"

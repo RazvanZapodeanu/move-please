@@ -26,6 +26,8 @@ from vision.tiers import TIER_LEVEL
 MAX_OFFERS = 3          # rule 3: per attendee per evening
 MIN_GAP_S = 30 * 60     # rule 3: simulated seconds between two offers
 MAX_SHARE = 0.2         # rule 2: share of a zone's people a boost may target
+MIN_LEFT_S = 10 * 60    # no new offer for a boost ending sooner (10 s real): it would use up one of
+                        # the 3 offers of rule 3 for a card that disappears at once
 MINORS = {"<16", "16-17"}
 
 # Test boost (POST /api/control): to the food court (cold in the sim and in the mock), 15
@@ -35,6 +37,13 @@ TEST_TO = "food_court_a"
 TEST_LEN_S = 900
 TEST_MAX_CLAIMS = 100
 TEST_REWARD = {"label": "2 la 1 la limonada", "value_lei": 15, "sponsor_id": "sp_drinks", "alcohol": False}
+
+# Demo mode (MP_DEMO_AUTO, server.main): each open phone that said yes and is 16+ gets its own test
+# offer (same target and reward) AUTO_FIRST_S real seconds after its page opens, then one every
+# AUTO_EVERY_S while it is eligible. Rules 1, 3 and 4 and "not already at the target" still decide.
+AUTO_FIRST_S = 15
+AUTO_EVERY_S = 60
+AUTO_LEN_S = 45 * 60   # simulated: 45 s real to accept and walk, ended before the next one comes
 
 
 def blocked(tiers, zone_id):
@@ -104,6 +113,8 @@ class Phones:
         self.attendees = {}      # attendee_id -> Attendee, in join order (offers go in that order)
         self.sockets = {}        # attendee_id -> WebSocket, only while the page is open
         self._test_seq = 0       # never reset, so a test boost id is unique for the whole run
+        self._auto_seq = 0       # the same for the demo mode's offers, b_auto_NNN
+        self.auto_next = {}      # attendee_id -> real time (s) its next automatic offer is due
         self._new_evening()
 
     def _new_evening(self):
@@ -133,6 +144,7 @@ class Phones:
         pending = self.pending
         self._new_evening()
         self.pending = pending
+        self.auto_next.clear()  # demo mode: first automatic offer again ~15 s after the reset
 
     def new_loop(self, length):
         """The demo loop started the evening again by itself (server.main, MP_LOOP). Unlike reset,
@@ -155,23 +167,53 @@ class Phones:
         """Register a Boost (contract #4) to be offered to phones while it is active."""
         self.phone_boosts[boost["id"]] = dict(boost)
 
+    def _test_boost(self, bid, t, length, reason):
+        """To the food court from every other zone, so it reaches anyone not there already."""
+        return {"id": bid, "type": "flash",
+                "from_zones": [z["id"] for z in self.zones if z["id"] != TEST_TO],
+                "to_zone": TEST_TO, "reward": dict(TEST_REWARD),
+                "starts_t": t, "expires_t": t + length, "targets": 0,
+                "max_claims": TEST_MAX_CLAIMS, "accepted": 0, "claimed": 0, "status": "active",
+                "reason": reason}
+
     def create_test_boost(self, t, tiers):
         """POST /api/control test_boost. Returns (Boost, None) or (None, reason)."""
         if blocked(tiers, TEST_TO):
             return None, "target_blocked"  # rule 1
         self._test_seq += 1
-        boost = {"id": f"b_test_{self._test_seq:02d}", "type": "flash",
-                 "from_zones": [z["id"] for z in self.zones if z["id"] != TEST_TO],
-                 "to_zone": TEST_TO, "reward": dict(TEST_REWARD),
-                 "starts_t": t, "expires_t": t + TEST_LEN_S, "targets": 0,
-                 "max_claims": TEST_MAX_CLAIMS, "accepted": 0, "claimed": 0, "status": "active",
-                 "reason": "boost de test, pornit din /ops"}
+        boost = self._test_boost(f"b_test_{self._test_seq:02d}", t, TEST_LEN_S, "boost de test, pornit din /ops")
         self.add_phone_boost(boost)
         return boost, None
 
+    def auto_offers(self, now, t, tiers):
+        """Demo mode, every tick: a personal test offer for each open phone whose turn has come
+        (`now` = real seconds). Only phones the offer may go to get one: opted in, 16+, rule 3
+        (3 at most, 30 simulated minutes apart), not at the target, no walk through a zone in
+        warning; none at all while the target is in warning (rule 1). Returns the new boosts."""
+        if blocked(tiers, TEST_TO):
+            return []
+        made, probe = [], self._test_boost("", t, AUTO_LEN_S, "")
+        for att in self.attendees.values():
+            if not att.opt_in or att.age_band == "<16":
+                self.auto_next.pop(att.id, None)  # saying yes again starts the 15 s again
+                continue
+            if att.id not in self.sockets:
+                continue  # page closed: its turn waits, it is not given to anyone else
+            if now < self.auto_next.setdefault(att.id, now + AUTO_FIRST_S):
+                continue
+            if not self.eligible(att, probe, t, tiers):
+                continue  # checked again next tick: e.g. offered by the balancer < 30 s ago
+            self._auto_seq += 1
+            boost = self._test_boost(f"b_auto_{self._auto_seq:03d}", t, AUTO_LEN_S, "oferta automata (mod demo)")
+            boost["for_attendee"] = att.id  # kept out of the State and of the phone's view
+            self.add_phone_boost(boost)
+            self.auto_next[att.id] = now + AUTO_EVERY_S
+            made.append(boost)
+        return made
+
     def state_boosts(self, t, tiers):
         """Phone boosts for the State: active ones whose target zone is below warning (rule 1)."""
-        return [dict(b) for b in self.phone_boosts.values()
+        return [{k: v for k, v in b.items() if k != "for_attendee"} for b in self.phone_boosts.values()
                 if b["starts_t"] <= t < b["expires_t"] and not blocked(tiers, b["to_zone"])]
 
     def waiting_phones(self, boost, t, tiers=None):
@@ -242,9 +284,14 @@ class Phones:
         for b in current.values():
             room = int(MAX_SHARE * sum(people.get(z, 0) for z in b["from_zones"]))
             room -= b["targets"] + self.offered[b["id"]]                       # rule 2
+            only = self.phone_boosts[b["id"]].get("for_attendee")  # demo mode: one phone's offer
+            if b["expires_t"] - state["t"] < MIN_LEFT_S:
+                continue
             for att in self.attendees.values():
                 if room <= 0:
                     break
+                if only and att.id != only:
+                    continue
                 if att.id in self.sockets and self.eligible(att, b, state["t"], tiers):
                     att.offers[b["id"]] = state["t"]
                     self.offered[b["id"]] += 1

@@ -479,3 +479,96 @@ def test_reloaded_page_gets_its_open_offer_back():
             hello = phone.receive_json()
     assert hello["type"] == "hello"
     assert [(o["id"], o["accepted"]) for o in hello["offers"]] == [(offer["id"], True)]
+
+
+# ------------------------------------------------------------------ demo mode (MP_DEMO_AUTO)
+
+def auto(ph, now, tiers=None):
+    """One tick of the demo mode at `now` real seconds (sim t = 60 x now, speed 60); returns offers."""
+    t = int(now * 60)
+    ph.auto_offers(now, t, tiers or {})
+    st = state(t, ph.state_boosts(t, tiers or {}))
+    for z in st["zones"]:
+        z["tier"] = (tiers or {}).get(z["id"], "normal")
+    return offered(ph.plan(st))
+
+
+def test_no_new_offer_for_a_boost_about_to_end():
+    """It would use up one of rule 3's 3 offers for a card that disappears at once."""
+    ph = phones(ADULT)
+    assert offered(plan(ph, 400, [boost("b_1", expires_t=900)])) == []          # 500 s left < 600
+    assert offered(plan(ph, 400, [boost("b_2", expires_t=1000)])) == [("a_1", "b_2")]
+
+
+def test_demo_offers_come_after_15_s_then_every_60_s_and_stop_at_3():
+    ph = phones(("a_1", "18+", True, None), ("a_2", "16-17", True, "stage_east"))
+    assert auto(ph, 0) == [] and auto(ph, 14.5) == []
+    first = auto(ph, 15)
+    assert sorted(a for a, _ in first) == ["a_1", "a_2"] and first[0][1] != first[1][1]  # one offer each
+    assert auto(ph, 40) == [] and auto(ph, 74.5) == []
+    assert len(auto(ph, 75)) == 2 and len(auto(ph, 135)) == 2
+    assert auto(ph, 195) == [] and auto(ph, 400) == []                     # rule 3: 3 already
+    assert all(b["reward"]["alcohol"] is False for b in ph.phone_boosts.values())
+
+
+def test_demo_offers_wait_30_s_after_any_other_offer():
+    ph = phones(("a_1", "18+", True, None))
+    auto(ph, 0)
+    b, _ = ph.create_test_boost(int(5 * 60), {})                          # operator's test boost at 5 s
+    assert offered(ph.plan(state(300, [b]))) == [("a_1", b["id"])]
+    assert auto(ph, 15) == [] and auto(ph, 34.5) == []                     # rule 3: 30 s since 5 s
+    assert len(auto(ph, 35)) == 1
+
+
+def test_demo_offer_is_not_made_while_the_balancer_has_just_reached_the_phone():
+    """The hub runs auto_offers after plan: an offer made this tick counts first (rule 3)."""
+    ph = phones(("a_1", "18+", True, None))
+    ph.auto_offers(0, 0, {})
+    assert offered(plan(ph, 900, [boost("b_sim", expires_t=1800)])) == [("a_1", "b_sim")]  # at 15 s
+    assert ph.auto_offers(15, 900, {}) == [] and ph.auto_offers(44.5, 2670, {}) == []
+    made = ph.auto_offers(45, 2700, {})
+    assert len(made) == 1 and made[0]["expires_t"] == 2700 + 45 * 60       # its full 45 s
+    assert offered(ph.plan(state(2730, ph.state_boosts(2730, {})))) == [("a_1", made[0]["id"])]
+
+
+def test_demo_offers_skip_who_may_not_get_them():
+    ph = phones(("a_kid", "<16", True, None), ("a_no", "18+", False, None),
+                ("a_there", "18+", True, "food_court_a"), ("a_east", "18+", True, "stage_east"))
+    auto(ph, 0)
+    assert auto(ph, 15) == [("a_east", "b_auto_001")]
+    ph = phones(("a_east", "18+", True, "stage_east"), ("a_main", "18+", True, "stage_main"))
+    auto(ph, 0)
+    assert auto(ph, 15, {"bar_east": "warning"}) == [("a_main", "b_auto_001")]  # rule 1, on the way
+    assert auto(ph, 80, {"food_court_a": "warning"}) == []                       # rule 1, the target
+    assert ph.auto_offers(80, 4800, {"food_court_a": "critical"}) == []
+
+
+def test_demo_offers_restart_after_reset_and_after_opting_in_again():
+    ph = phones(("a_1", "18+", True, None))
+    auto(ph, 0)
+    assert len(auto(ph, 15)) == 1
+    ph.reset()
+    assert auto(ph, 16) == [] and len(auto(ph, 31)) == 1                   # 15 s after the reset
+    ph.join({"attendee_id": "a_1", "age_band": "18+", "opt_in": False, "zone_id": None}, 0)
+    assert auto(ph, 100) == []
+    ph.join({"attendee_id": "a_1", "age_band": "18+", "opt_in": True, "zone_id": None}, 0)
+    assert auto(ph, 101) == [] and len(auto(ph, 116)) == 1                 # yes again: 15 s again
+
+
+def test_demo_offer_stays_out_of_the_state_details():
+    ph = phones(("a_1", "18+", True, None))
+    auto(ph, 0)
+    auto(ph, 15)
+    assert all("for_attendee" not in b for b in ph.state_boosts(900, {}))
+
+
+def test_demo_mode_end_to_end(monkeypatch):
+    import server.phones as phones_module
+    monkeypatch.setattr(phones_module, "AUTO_FIRST_S", 0.5)
+    with TestClient(create_app(source="mock", demo_auto=True)) as client:
+        client.post("/api/join", json={"attendee_id": "a_e2e", "age_band": "18+", "opt_in": True, "zone_id": None})
+        with client.websocket_connect("/ws/attendee/a_e2e") as ws:
+            assert ws.receive_json()["type"] == "hello"
+            msg = ws.receive_json()
+            assert msg["type"] == "boost" and msg["boost"]["id"].startswith("b_auto_")
+            assert "for_attendee" not in msg["boost"] and msg["boost"]["to_zone"] == "food_court_a"

@@ -16,6 +16,7 @@ Comutatoare (variabile de mediu, citite la pornire; in PowerShell: `$env:MP_STAT
 |---|---|---|
 | `MP_STATE` | `sim` (implicit), `mock` | de unde vine `State`: simularea din `sim/` sau mock-ul din `server/mock_state.py` |
 | `MP_BALANCER` | `on` (implicit), `off` | balancer-ul simularii; `off` = seara „fara noi”, pentru comparatie |
+| `MP_DEMO_AUTO` | `on` (implicit), `off` | oferte automate pe telefoane, fara nimeni la laptop (vezi „Mod demo”) |
 | `MP_LOOP` | `on` (implicit), `off` | seara simulata reia singura de la 18:00 cand nu se mai misca nimic (vezi „Bucla de demo”); `off` = se opreste la ultimul pas |
 
 Prima pornire cu simularea dureaza ~20 s (calculul serii, o singura data); urmatoarele, sub o secunda (cache in `server/.cache/`). In consola apare `State from sim (balancer on)` sau, la fallback, `State from mock`.
@@ -43,6 +44,16 @@ cloudflared tunnel --url http://127.0.0.1:8000
 ```
 
 In consola lui cloudflared apare un URL `https://<cuvinte-la-intamplare>.trycloudflare.com`. Pe celalalt laptop deschide `https://...trycloudflare.com/ops/`, iar telefoanele intra pe `https://...trycloudflare.com/p/` (QR-ul). URL-ul se schimba la fiecare pornire a lui cloudflared. `/ops` prin tunel e doar de vizualizat: `/api/control` (reset, test_boost), `/api/sensor` si `/api/ack` raspund 403 la tot ce vine prin Cloudflare (dupa antetele `cf-ray` si `cf-connecting-ip`), deci reset-ul si camera merg doar de pe laptopul cu serverul. Atentie: oricine are URL-ul vede `/ops` (tier-uri si alerte incluse) cat timp merge tunelul.
+
+### Mod demo: oferte automate (`MP_DEMO_AUTO`, pornit implicit)
+
+Fiecare telefon care intra pe `/p`, raspunde „Yes, send offers” si are 16+ primeste singur oferta de test („2 la 1 la limonada” la Food Court A) la ~15 s reale dupa ce pagina s-a conectat, apoi inca una la fiecare ~60 s, cat timp e eligibil. Fiecare oferta e a lui (`b_auto_NNN`): nu ajunge si la alte telefoane, iar pe `/ops` apare fara id-ul telefonului. Oferta ramane deschisa 45 de minute simulate (45 s reale), timp in care o poate accepta si confirma. Regulile raman toate:
+- maxim 3 oferte pe seara si minim 30 s reale intre ele, socotind si ofertele balancer-ului si test_boost-ul (regula 3);
+- nimic sub 16 ani si nimic fara „Yes” (regulile 3 si 4);
+- telefoanele deja in Food Court sunt sarite;
+- nimic cat timp Food Court e in warning si nimic pentru cine ar trece printr-o zona in warning (regula 1).
+
+Dupa 3 oferte, telefonul nu mai primeste nimic pana la un reset; dupa reset, prima oferta vine iar la ~15 s. Ceasul de 15 s si 60 s e real si nu depinde de viteza, de bucla sau de reset. Cine raspunde „No thanks” si apoi „Turn on” asteapta iar 15 s. Cu `MP_DEMO_AUTO=off`, ofertele pleaca doar din balancer si din `test_boost`. In consola: `Demo offers (MP_DEMO_AUTO): on, ...`.
 
 ## Pornire pe laptop: server + /ops live (dezvoltare, cu `npm run dev`)
 
