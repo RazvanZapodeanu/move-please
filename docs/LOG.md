@@ -83,3 +83,8 @@ Done: `accepted` pe Boost si `opt_in` la join trecute in shared/contracts.md (ap
 Decided: telefoanele primesc doar boost-uri trimise explicit lor (test acum, balancer mai tarziu, prin Phones.add_phone_boost); boost-urile mock automate raman doar pe /ops. /api/control si /api/sensor refuza cu 403 cererile cu antetele Cloudflare (cf-connecting-ip, cf-ray), ca un jurat sa nu poata da reset din /docs prin tunel; id-urile b_test_NN nu se refolosesc dupa reset
 Didn't work: cu boost-urile mock trimise automat pe telefoane, la viteza 60 cele 3 oferte din regula 3 se consumau in primul minut real al demo-ului, iar boost-ul de test n-ar mai fi ajuns la nimeni
 Next: merge dev-d -> main; apoi /api/ack. /p se leaga cand Dev B are exportul din web/; de anuntat lui Dev B: accepted pe Boost, opt_in la join, mesajele de pe /ws/attendee si /api/control (server/README.md); test prin cloudflared pe telefoane reale
+
+## Sambata 13:13 (Dev C, server/)
+Done: merge dev-d -> main (fast-forward la f3b2611, cu cele 2 commit-uri count_scale din vision/ facute in paralel pe dev-d), 172 de teste trec pe main, push. POST /api/ack/{alert_id}: needs_ack -> false pe alerta din State, idempotent ("already"), 404 pentru id necunoscut sau dinainte de reset, 403 prin tunel; 7 teste noi, 179 trec cu cele lente
+Decided: ack-ul nu schimba contractul #6 (foloseste needs_ack existent); ack-ul NU coboara tier-ul si nu deschide circuit breaker-ul (regula 1): le dau senzorii, nu click-ul; nimic automat spre public dupa ack
+Next: de anuntat lui Dev B: needs_ack devine false dupa ack (server/README.md). Server: /p cand Dev B are exportul din web/; test prin cloudflared pe telefoane reale; restul din /api/control (play, pauza, viteza, scenariu, balancer) cand vine simularea lui Dev A

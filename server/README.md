@@ -19,6 +19,7 @@ Din radacina repo-ului:
 | `WS /ws/attendee/{id}` | ofertele unui telefon: `hello`, apoi `boost` si `boost_end` |
 | `POST /api/event` | `accept`, `decline`, `claim`, `checkin`, `leave` (contract #5), verificate de `FraudDetector` |
 | `POST /api/control` | `{"action": "reset"}` sau `{"action": "test_boost"}`. Doar de pe laptop |
+| `POST /api/ack/{alert_id}` | ops confirma o alerta: `needs_ack` devine `false`. Doar de pe laptop |
 
 **Pentru Dev B:** `ws://127.0.0.1:8000/ws/dashboard` (de ce nu `localhost`: mai jos), fiecare mesaj e un `State` intreg (JSON text), nu o diferenta. Serverul nu asteapta nimic de la pagina. Daca pagina e prea lenta (> 0,4 s la un mesaj) sau conexiunea pica, serverul o uita: pagina trebuie sa se reconecteze singura. CORS e deschis pentru `http://localhost:3000` si `http://127.0.0.1:3000`, ca `/ops` sa poata face `fetch` pe `/api/state`.
 
@@ -95,6 +96,15 @@ Ce verifica serverul:
 - Id-urile boost-urilor de test (`b_test_01`, `b_test_02`, ...) nu se refolosesc dupa reset, ca pagina telefonului sa nu confunde o oferta noua cu una veche.
 - **Doar de pe laptop:** quick tunnel-ul expune tot `:8000` (inclusiv `/docs`, cu butoane), deci un jurat ar putea apasa reset sau trimite citiri false. `/api/control` si `/api/sensor` refuza cu 403 cererile care au antetele puse de Cloudflare (`cf-connecting-ip`, `cf-ray`). Nu verificam `x-forwarded-for`, pentru ca il pune si un proxy Next.js de pe laptop. E testat cu antetele simulate, nu prin cloudflared real.
 - **Masurat pe uvicorn real** cu un telefon simulat (HTTP + WebSocket pe 127.0.0.1): reset, join, boost de test, iar oferta a ajuns pe telefon la **0,22 s** de la declansare (criteriul 4 cere ≤ 5 s). Dupa accept, `/ops` a aratat `(targets, accepted, claimed)` = (1, 1, 0), iar dupa claim (1, 1, 1). Un reset cu antet `cf-ray` a primit 403. In log nu au fost erori. Nu e testat inca prin cloudflared si nici pe un telefon real.
+
+## POST /api/ack/{alert_id} (doar de pe laptop)
+
+Fara corp. Raspunde `{"ok": true, "alert_id": "al_0001", "already": false}`; un id necunoscut (sau dintr-o seara de dinainte de reset) da 404.
+
+- **Ce schimba:** doar `needs_ack` devine `false` pe alerta din `State.alerts`, la urmatorul tick (≤ 0,5 s). Contractul #6 nu se schimba: `needs_ack` inseamna deja „asteapta confirmare”.
+- **Ce nu schimba:** tier-ul si circuit breaker-ul (regula 1). Le dau senzorii, nu click-ul. Dupa ack, zona in warning ramane blocata pentru boost-uri (test: `test_ack_does_not_open_the_circuit_breaker`).
+- **Idempotent:** un al doilea click raspunde `"already": true`, nu cu o eroare. La fel pentru o alerta advisory, care nu cere confirmare.
+- **Nimic automat spre public** dupa ack (playbook: la critical, ops confirma actiunile; regula 5).
 
 ## 127.0.0.1, nu localhost (Windows)
 

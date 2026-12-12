@@ -115,6 +115,17 @@ class Hub:
     def build_state(self):
         return self.phones.overlay(self.base_state())
 
+    def ack(self, alert_id):
+        """POST /api/ack/{alert_id}: ops confirmed the alert. Returns None for an unknown id,
+        else whether it was already confirmed. Only needs_ack changes: the tier and the circuit
+        breaker (rule 1) follow the sensors, not the click."""
+        alert = next((a for a in self.alerts if a["id"] == alert_id), None)
+        if alert is None:
+            return None
+        already = not alert["needs_ack"]
+        alert["needs_ack"] = False  # shared with the State: /ops sees it at the next tick
+        return already
+
     def reset(self):
         """POST /api/control reset: the same deterministic evening from t = 0 (seed 42).
         Tiers and alerts go too: with t back at 0, the old engines would see time run backwards."""
@@ -213,6 +224,15 @@ def create_app():
         # Offers go out with the next tick (<= 0.5 s). Phones that had an offer in the last
         # 30 simulated minutes (30 real seconds at speed 60) or 3 already wait (rule 3).
         return {"ok": True, "boost_id": boost["id"], "waiting_phones": hub.phones.waiting_phones(boost, t)}
+
+    @app.post("/api/ack/{alert_id}")
+    async def ack(alert_id: str, request: Request):
+        ops_only(request)
+        already = hub.ack(alert_id)
+        if already is None:
+            raise HTTPException(404, f"unknown alert_id {alert_id!r}")
+        # Idempotent: a double click on /ops is not an error.
+        return {"ok": True, "alert_id": alert_id, "already": already}
 
     zone_ids = {z["id"] for z in hub.evening.zones}
 
