@@ -198,7 +198,7 @@ Serverul monteaza `web/out/p`, `web/out/ops` si `web/out/sponsor` la `/p`, `/ops
 4. **Deciziile** pleaca prin `POST /api/event`: `accept`, `decline`, `claim` (cu codul rotit in `code`). Refuzurile serverului apar ca text neutru pe card (de exemplu, pentru `ended`: „This offer has ended.”).
 5. **Ora** de pe card e `expires_clock`, iar locul e `to_zone_name`.
 
-**Testat** cu Edge headless (Playwright, script local in afara repo-ului) pe exportul servit de uvicorn: boost-ul balancer-ului ajunge la 13,6 s dupa join (`t` = 870); boost-ul de test ajunge in 0,08 s; accept, apoi claim dupa 2 s, iar `/ops` vede (1, 1, 1); reload-ul reintra singur; „No thanks” nu primeste nimic, iar dupa „Turn on” primeste oferta deschisa; „<16” nu primeste nimic; warning pe zona tinta → `boost_end` si cardul dispare. In consola singura eroare e `/favicon.ico` 404 (exportul nu are favicon). **Netestat:** prin cloudflared si pe un iPhone real.
+**Testat** cu Edge headless (Playwright, script local in afara repo-ului) pe exportul servit de uvicorn: boost-ul balancer-ului ajunge la 13,6 s dupa join (`t` = 870); boost-ul de test ajunge in 0,08 s; accept, apoi claim dupa 2 s, iar `/ops` vede (1, 1, 1); reload-ul reintra singur; „No thanks” nu primeste nimic, iar dupa „Turn on” primeste oferta deschisa; „<16” nu primeste nimic; warning pe zona tinta → `boost_end` si cardul dispare. In consola singura eroare e `/favicon.ico` 404 (exportul nu are favicon). **Testat si pe un telefon real, prin tunelul cloudflared** (Razvan, sambata la 19:20): oferta primita, accept, confirm visit, vizita vazuta pe `/ops`. Modelul telefonului nu e notat, deci iOS Safari ramane de confirmat separat.
 
 ## 127.0.0.1, nu localhost (Windows)
 

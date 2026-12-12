@@ -230,3 +230,8 @@ Next: punctul 4 (culoarea zonei dupa incarcare pe /ops); serverul de pe :8000 tr
 ## Duminica 00:26 (Dev C, integrator: web/)
 Done: punctul 4: pe harta din /ops, culoarea zonei vine din incarcarea de acum: verde < 50%, galben 50-85%, portocaliu 85-100%, rosu >= 100%. Pragurile sunt cele ale balancer-ului (rece < 50%, fierbinte > 85%) plus capacitatea. Tier-ul e o eticheta separata pe fiecare zona (● NORMAL / ▲ ADVISORY / ◆ WARNING / ✦ CRITICAL), iar sub harta e o legenda pentru amandoua. In lista ZONE SNAPSHOT, procentul are si el culoarea incarcarii. Inainte, Main Stage la 108% era verde (culoarea venea din tier). Verificat cu Edge headless pe un server de test pe :8001 (seara noua, reset, citire de camera pe East Stage): Main Stage rosu la 103% cu eticheta NORMAL, East Stage verde la 45% cu eticheta WARNING, culoarea fiecarei zone = banda procentului afisat, nicio eroare in consola. Captura din README (docs/img/ops.png) refacuta: era harta veche, cu cifrele 2,71/2,25. web/out reconstruit (copie separata, next dev neatins). Fisierele statice sunt citite de pe disc, deci /ops-ul nou merge deja pe :8000 si prin tunel, fara repornire
 Next: punctul 5 (nota in LOG despre testul pe telefon real)
+
+## Duminica 00:27 (Dev C, integrator; nota la cererea lui Razvan)
+Done (Razvan, sambata 19:20): test pe telefon real prin tunel (cloudflared → :8000 → /p): oferta primita pe telefon, accept, confirm visit, vizita vazuta pe /ops. Notat acum, la cererea lui Razvan. server/README.md: "Netestat: prin cloudflared" inlocuit cu testul acesta
+Decided: iOS Safari ramane separat de confirmat (modelul telefonului nu e notat)
+Next: Razvan reporneste uvicorn pe :8000 (doar serverul, nu tunelul), ca sa intre seara noua si regula 1 cap-coada
