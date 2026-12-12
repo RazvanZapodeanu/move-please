@@ -1,6 +1,6 @@
 export type Zone = { id: string; count: number; density: number; load: number; wait_s: number; tier: "normal" | "advisory" | "warning" | "critical"; trend: number; pressure: number };
 export type Boost = { id: string; type: string; from_zones: string[]; to_zone: string; reward: { label: string; value_lei: number; sponsor_id: string | null; alcohol: boolean }; starts_t: number; expires_t: number; targets: number; max_claims: number; claimed: number; status: string; reason: string };
-export type State = { t: number; clock: string; seed: number; speed: number; zones: Zone[]; boosts: Boost[]; alerts: { id: string; zone_id: string; tier: string; reason: string; ts: number; needs_ack: boolean }[]; metrics: { peak_density: number; minutes_over_4: number; avg_wait_bar_s: number; exit_rate_ppm: number; moved_total: number; reward_cost_lei: number; sponsor_visits: number; accept_rate: number } };
+export type State = { t: number; clock: string; seed: number; speed: number; zones: Zone[]; boosts: Boost[]; alerts: { id: string; zone_id: string; tier: string; reason: string; ts: number; needs_ack: boolean }[]; metrics: { peak_density: number; minutes_over_4: number; avg_wait_bar_s: number; exit_rate_ppm: number; moved_total: number; reward_cost_lei: number; sponsor_visits: number; accept_rate: number; peak_density_without?: number | null } };
 
 export const mockState: State = {
   t: 8460, clock: "22:21", seed: 42, speed: 60,
@@ -12,7 +12,7 @@ export const mockState: State = {
     { id: "chill_garden", count: 12800, density: .64, load: .32, wait_s: 0, tier: "normal", trend: 0, pressure: .001 },
     { id: "sponsor_lounge", count: 4100, density: .41, load: .205, wait_s: 0, tier: "normal", trend: .002, pressure: .001 },
   ], boosts: [], alerts: [],
-  metrics: { peak_density: 3.1, minutes_over_4: 0, avg_wait_bar_s: 240, exit_rate_ppm: 0, moved_total: 5200, reward_cost_lei: 8400, sponsor_visits: 3100, accept_rate: .12 },
+  metrics: { peak_density: 3.1, minutes_over_4: 0, avg_wait_bar_s: 240, exit_rate_ppm: 0, moved_total: 5200, reward_cost_lei: 8400, sponsor_visits: 3100, accept_rate: .12, peak_density_without: null },
 };
 
 export const zoneMeta: Record<string, { name: string; type: string; polygon: [number, number][] }> = {

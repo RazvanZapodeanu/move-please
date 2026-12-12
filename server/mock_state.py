@@ -148,5 +148,6 @@ class MockEvening:
                 "reward_cost_lei": moved * BOOST_REWARD["value_lei"],  # each claim gets the reward's value
                 "sponsor_visits": moved,  # every mock claim is a verified visit
                 "accept_rate": round(BOOST_ACCEPTS / BOOST_TARGETS, 2),
+                "peak_density_without": None,  # the mock has no evening without the balancer
             },
         }

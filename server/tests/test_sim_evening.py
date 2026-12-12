@@ -266,3 +266,36 @@ def test_real_reward_spend_is_claims_times_value_not_one_leu_per_person(run):
     m = ev.state()["metrics"]
     assert m["reward_cost_lei"] == sum(b["claimed"] * b["reward"]["value_lei"] for b in run["boosts"])
     assert m["reward_cost_lei"] == 5 * m["moved_total"]  # every reward of the sim's balancer is worth 5 lei
+
+
+# ------------------------------------------------------------------ with / without the balancer
+
+def test_peak_without_comes_from_the_other_run_at_the_same_t():
+    on, off = fake_run(), fake_run()
+    for i, step in enumerate(off["steps"]):
+        step["metrics"]["peak_density"] = 2.0 + i / 10
+    ev = SimEvening(ZONES, on, baseline=off)
+    ev.step()                                                       # t = 30 -> step 3
+    m = ev.state()["metrics"]
+    assert m["peak_density"] == 1.0 and m["peak_density_without"] == 2.3
+    assert SimEvening(ZONES, on).state()["metrics"]["peak_density_without"] is None
+
+
+def test_real_evening_without_is_worse_than_with(run):
+    off = load_run(balancer=False)
+    ev = SimEvening(ZONES, run, baseline=off)
+    ev.t = ev.end_t
+    m = ev.state()["metrics"]
+    # what `python -m sim.run` prints for seed 42 (Dev A, LOG "Saturday surge"): OFF 2.7115, ON 2.2437
+    assert round(m["peak_density_without"], 4) == 2.7115 and round(m["peak_density"], 4) == 2.2437
+
+
+def test_hub_sends_peak_without():
+    hub = server.main.Hub(source="sim", balancer=True)
+    hub.evening.t = hub.evening.end_t
+    m = hub.build_state()["metrics"]
+    assert m["peak_density_without"] > m["peak_density"]
+    hub_off = server.main.Hub(source="sim", balancer=False)
+    hub_off.evening.t = hub_off.evening.end_t
+    m = hub_off.build_state()["metrics"]
+    assert m["peak_density_without"] == m["peak_density"]        # the run shown IS the one without

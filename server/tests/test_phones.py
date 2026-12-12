@@ -17,7 +17,8 @@ from server.phones import Phones
 PUBLIC_KEYS = {"id", "type", "to_zone", "to_zone_name", "reward", "expires_t", "expires_clock", "text"}
 DANGER = ["pericol", "aglomer", "alert", "risc", "evacu", "urgen", "critical", "warning", "densit", "%"]
 METRICS = {"peak_density": 0, "minutes_over_4": 0, "avg_wait_bar_s": 0, "exit_rate_ppm": 0,
-           "moved_total": 0, "reward_cost_lei": 0, "sponsor_visits": 0, "accept_rate": 0.12}
+           "moved_total": 0, "reward_cost_lei": 0, "sponsor_visits": 0, "accept_rate": 0.12,
+           "peak_density_without": None}
 SENSOR_WARNING = {"zone_id": "food_court_a", "source": "cv", "count": 2250, "density": 4.5,
                   "speed_var": 0.001, "pressure": 0.0045, "confidence": 0.8}
 

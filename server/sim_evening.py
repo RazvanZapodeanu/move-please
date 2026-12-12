@@ -15,6 +15,9 @@ What the server adds (the sim knows nothing about sensors or phones):
 - clock: contract #2 (t = 0 is 20:00); the sim's own clock starts at 18:00
 - reward_cost_lei: claimed x reward.value_lei over the balancer's boosts so far; the sim's own
   metric counts 1 leu per moved person whatever the reward is worth
+- peak_density_without: peak_density of the same evening without the balancer (same seed, same
+  t), for the with/without comparison on /ops. peak_density = the highest zone-average density
+  (people in the zone / its area_m2) seen so far in any zone
 
 Known limit: the evening is computed before it is played, so a sensor tier does not change where
 the sim's crowd goes. Rule 1 still holds for what the server sends: a boost towards a zone in
@@ -84,12 +87,13 @@ class SimEvening:
 
     source = "sim"
 
-    def __init__(self, zones, run, evening_no=1):
+    def __init__(self, zones, run, evening_no=1, baseline=None):
         sim_ids = [z["id"] for z in run["steps"][0]["zones"]]
         if sim_ids != [z["id"] for z in zones]:
             raise ValueError(f"sim zones {sim_ids} differ from the scenario's")
         self.zones = zones
         self.run = run
+        self.baseline = baseline  # the run without the balancer, or None if it could not be loaded
         self.dt = run["dt_s"]
         self.end_t = run["steps"][-1]["t"]
         # A reset plays the same boosts again; new ids, so a phone never mixes an old offer with a
@@ -122,8 +126,13 @@ class SimEvening:
     def state(self, tiers=None, alerts=None):
         """State (contract #2) at self.t. tiers: zone_id -> tier from the sensors (vision.tiers)."""
         tiers = tiers or {}
-        step = self.run["steps"][min(self.t // self.dt, len(self.run["steps"]) - 1)]
+        i = self.t // self.dt
+        step = self.run["steps"][min(i, len(self.run["steps"]) - 1)]
         zones = [dict(z, tier=worst_tier(z["tier"], tiers.get(z["id"], "normal"))) for z in step["zones"]]
-        metrics = dict(step["metrics"], reward_cost_lei=self._spent[bisect_right(self._starts, self.t)])
+        without = None
+        if self.baseline is not None:
+            without = self.baseline["steps"][min(i, len(self.baseline["steps"]) - 1)]["metrics"]["peak_density"]
+        metrics = dict(step["metrics"], reward_cost_lei=self._spent[bisect_right(self._starts, self.t)],
+                       peak_density_without=without)
         return {"t": self.t, "clock": clock(self.t), "seed": self.run["seed"], "speed": SPEED,
                 "zones": zones, "boosts": [], "alerts": list(alerts or []), "metrics": metrics}

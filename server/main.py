@@ -124,6 +124,7 @@ class Hub:
         self.zones = load_zones()  # shared/scenarios/saturday.json, for the sim and the mock alike
         self.source, self.sim_run = evening_source(source, balancer)
         self.balancer = balancer and self.source == "sim"
+        self.baseline = self.load_baseline()
         self.evening_no = 1
         self.evening = self.new_evening()
         # vision/README.md: a zone's readings must come from one source, in ts order, so
@@ -135,9 +136,22 @@ class Hub:
         self.phones = Phones(self.zones)
         self.state = self.build_state()
 
+    def load_baseline(self):
+        """The same evening without the balancer, for metrics.peak_density_without (/ops: with vs
+        without). None with the mock, or if it cannot be computed (/ops then shows a dash)."""
+        if self.sim_run is None:
+            return None
+        if not self.balancer:
+            return self.sim_run
+        try:
+            return load_run(balancer=False)
+        except Exception:
+            log.exception("sim: no run without the balancer; peak_density_without stays null")
+            return None
+
     def new_evening(self):
         if self.sim_run is not None:
-            return SimEvening(self.zones, self.sim_run, self.evening_no)
+            return SimEvening(self.zones, self.sim_run, self.evening_no, self.baseline)
         return MockEvening(self.zones)
 
     def tiers_now(self):

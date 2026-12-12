@@ -37,7 +37,7 @@ Conventii: `t` = secunde de la inceputul serii simulate, `clock` = ora afisata; 
   "alerts": [],
   "metrics": {"peak_density": 3.1, "minutes_over_4": 0, "avg_wait_bar_s": 240,
               "exit_rate_ppm": 0, "moved_total": 5200, "reward_cost_lei": 8400,
-              "sponsor_visits": 3100, "accept_rate": 0.12}
+              "sponsor_visits": 3100, "accept_rate": 0.12, "peak_density_without": 3.8}
 }
 ```
 
@@ -116,3 +116,4 @@ Join (telefon catre backend, `POST /api/join`, din QR):
 ### Schimbari dupa 10:30
 
 - Sambata 12:55 (Dev C/Dev D, aprobat de Razvan): `accepted` pe Boost (#4), ca un accept sa se vada pe `/ops` (criteriul 4); `opt_in` in corpul lui `POST /api/join` (#5), ca ofertele sa plece doar la cine a spus „Da” (regula 3). Formatul mesajelor de pe `/ws/attendee/{id}` si al lui `POST /api/control` e in `server/README.md`.
+- Sambata 18:05 (Dev C, integrator, cerut de Razvan): `metrics.peak_density_without` (#2) este `peak_density` din aceeasi seara fara balancer (acelasi seed, acelasi `t`), pentru comparatia with/without de pe `/ops`. Mock-ul nu are o seara fara balancer si trimite `null`. Pentru claritate: `peak_density` este cea mai mare densitate medie de zona (oamenii din zona / `area_m2`) vazuta pana la `t`, in oricare zona. Nu e densitatea locala dintr-un punct. `reward_cost_lei` este suma claim-uri × `reward.value_lei` a boost-urilor.
