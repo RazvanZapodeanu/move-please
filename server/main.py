@@ -140,6 +140,7 @@ class Hub:
         self.alerts = []         # Alert (contract #6), shown in State.alerts
         self.dashboards = set()  # open /ws/dashboard sockets
         self.phones = Phones(self.zones)
+        self.phones.demo_first = demo_auto  # test and demo offers before the balancer's
         self.refit_task = None   # the anti-fraud model being refit in a thread, if any
         self.last_loop_len = None  # t of the last demo loop, for sensor readings stamped before it
         self.state = self.build_state()
@@ -273,7 +274,7 @@ class Hub:
                 log.info("rule 1: balancer boost %s to %s not handed out (%s)", boost["id"],
                          boost["to_zone"], tiers[boost["to_zone"]])
                 continue
-            self.phones.add_phone_boost(boost)
+            self.phones.add_phone_boost(boost, balancer=True)
         base = self.base_state()
         to_phones = {}  # attendee_id -> messages, sent in order on that phone's socket
         for attendee_id, message in self.phones.plan(base):

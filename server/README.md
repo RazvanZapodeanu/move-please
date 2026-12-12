@@ -48,12 +48,14 @@ In consola lui cloudflared apare un URL `https://<cuvinte-la-intamplare>.tryclou
 ### Mod demo: oferte automate (`MP_DEMO_AUTO`, pornit implicit)
 
 Fiecare telefon care intra pe `/p`, raspunde „Yes, send offers” si are 16+ primeste singur oferta de test („2 la 1 la limonada” la Food Court A) la ~15 s reale dupa ce pagina s-a conectat, apoi inca una la fiecare ~60 s, cat timp e eligibil. Fiecare oferta e a lui (`b_auto_NNN`): nu ajunge si la alte telefoane, iar pe `/ops` apare fara id-ul telefonului. Oferta ramane deschisa 45 de minute simulate (45 s reale), timp in care o poate accepta si confirma. Regulile raman toate:
-- maxim 3 oferte pe seara si minim 30 s reale intre ele, socotind si ofertele balancer-ului si test_boost-ul (regula 3);
+- maxim 3 oferte pe seara si minim 30 s reale intre ele, socotind si test_boost-ul (regula 3);
 - nimic sub 16 ani si nimic fara „Yes” (regulile 3 si 4);
 - telefoanele deja in Food Court sunt sarite;
 - nimic cat timp Food Court e in warning si nimic pentru cine ar trece printr-o zona in warning (regula 1).
 
 Dupa 3 oferte, telefonul nu mai primeste nimic pana la un reset; dupa reset, prima oferta vine iar la ~15 s. Ceasul de 15 s si 60 s e real si nu depinde de viteza, de bucla sau de reset. Cine raspunde „No thanks” si apoi „Turn on” asteapta iar 15 s. Cu `MP_DEMO_AUTO=off`, ofertele pleaca doar din balancer si din `test_boost`. In consola: `Demo offers (MP_DEMO_AUTO): on, ...`.
+
+**In modul demo, ofertele demo si de test au prioritate pe telefoane.** Inainte, cand un jurat deschidea `/p`, primea in prima jumatate de secunda o oferta a balancer-ului: seara are mereu boost-uri active. Oferta aceea consuma una din cele 3 si pornea pauza de 30 s din regula 3, asa ca boost-ul de test apasat cateva secunde mai tarziu nu mai ajungea (`waiting_phones` 0). Acum, in modul demo, boost-urile balancer-ului ajung pe un telefon doar unde nu poate ajunge o oferta demo: cand telefonul e deja la Food Court, tinta ofertelor demo, de obicei dupa ce a revendicat una (`Phones.demo_first`). Prima oferta a fiecarui telefon vine din calea demo: boost-ul de test, daca operatorul il apasa primul, altfel oferta automata de la ~15 s. Regulile nu se schimba: maxim 3 oferte pe telefon, la minim 30 s reale distanta. Balancer-ul muta in continuare multimea simulata si se vede pe `/ops`. Cu `MP_DEMO_AUTO=off` (festival real), ofertele balancer-ului ajung pe telefoane ca inainte. Un boost de test apasat la mai putin de 30 s dupa o oferta demo asteapta in continuare, din cauza regulii 3.
 
 ## Pornire pe laptop: server + /ops live (dezvoltare, cu `npm run dev`)
 
@@ -149,7 +151,7 @@ Pentru Dev B (pagina `/p`), in ordine:
 
 **De unde vin ofertele.** Telefoanele primesc doar boost-urile trimise explicit lor prin `Phones.add_phone_boost`: boost-urile balancer-ului din simulare si boost-ul de test din `POST /api/control`. Boost-urile mock raman doar pe `/ops`.
 
-**Atentie in demo (regula 3):** balancer-ul actioneaza toata seara, de la `t` = 860 (~14 s reale dupa reset) pana la 03:00. Un telefon deschis primeste prima oferta la ~14 s si, daca nu a revendicat-o, inca una dupa cel putin 30 de minute simulate (30 s reale), cel mult 3 pe seara, peste toate buclele. Dupa un claim, telefonul e considerat in zona tinta si primeste oferte doar din zona aceea. Un telefon care si-a folosit cele 3 oferte nu mai primeste nimic pana la un reset.
+**Atentie (regula 3):** balancer-ul actioneaza toata seara, de la `t` = 860 (~14 s reale dupa reset) pana la 03:00. Cu `MP_DEMO_AUTO=off`, un telefon deschis primeste prima oferta a balancer-ului la ~14 s si, daca nu a revendicat-o, inca una dupa cel putin 30 de minute simulate (30 s reale), cel mult 3 pe seara, peste toate buclele. In modul demo, ofertele demo si de test vin primele (vezi „Mod demo”). Dupa un claim, telefonul e considerat in zona tinta si primeste oferte doar din zona aceea. Un telefon care si-a folosit cele 3 oferte nu mai primeste nimic pana la un reset.
 
 Ce verifica serverul:
 

@@ -166,8 +166,9 @@ def wait_until(predicate, seconds=10):
 
 
 def test_server_plays_the_sim_and_its_boosts_reach_a_phone(run):
-    """Criterion 4 with the balancer: a boost of the sim arrives on an open, opted-in phone."""
-    app = create_app(source="sim")
+    """Criterion 4 with the balancer: a boost of the sim arrives on an open, opted-in phone.
+    Demo mode off (a real festival): in demo mode the demo path comes first (next test)."""
+    app = create_app(source="sim", demo_auto=False)
     hub = app.state.hub
     assert hub.source == "sim" and hub.balancer
     first = run["boosts"][0]
@@ -188,6 +189,27 @@ def test_server_plays_the_sim_and_its_boosts_reach_a_phone(run):
         assert "reason" not in offer and offer["text"].startswith("Festival bonus la ")   # rule 5
         wait_until(lambda: any(b["id"] == offer["id"] and b["targets"] == first["targets"] + 1
                                for b in client.get("/api/state").json()["boosts"]))      # /ops sees it
+
+
+def test_demo_mode_jurors_phone_gets_the_test_boost_while_the_balancer_runs(run):
+    """MP_DEMO_AUTO on, the balancer's boosts are running when a juror opens /p: nothing from the
+    balancer takes the phone's first offer, so the operator's test boost arrives at once."""
+    app = create_app(source="sim", demo_auto=True)
+    hub = app.state.hub
+    with TestClient(app) as client:
+        hub.evening.t = run["boosts"][0]["starts_t"] + STEP_T
+        wait_until(lambda: client.get("/api/state").json()["boosts"])        # balancer boosts on
+        client.post("/api/join", json={"attendee_id": "a_jury", "age_band": "18+", "opt_in": True,
+                                       "zone_id": None})
+        with client.websocket_connect("/ws/attendee/a_jury") as ws:
+            assert ws.receive_json()["type"] == "hello"
+            wait_until(lambda: "a_jury" in hub.phones.sockets)
+            time.sleep(1.5)                                   # 3 ticks with the balancer running
+            assert client.get("/api/state").json()["boosts"]
+            r = client.post("/api/control", json={"action": "test_boost"}).json()
+            assert r["ok"] and r["waiting_phones"] == 1
+            m = ws.receive_json()                              # the first offer: the test boost
+            assert m["type"] == "boost" and m["boost"]["id"] == r["boost_id"]
 
 
 def test_camera_warning_on_a_balancer_target_blocks_only_that_target(run):

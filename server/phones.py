@@ -6,6 +6,14 @@ Hub.tick when their starts_t comes). The mock evening's own boosts stay on /ops 
 simulated crowd: at speed 60 they come every 30 real seconds, and if they went to phones they
 would use up the 3 offers of rule 3 in the first minute of the demo.
 
+Demo mode (MP_DEMO_AUTO, Hub sets demo_first): on real phones the demo path comes first, i.e.
+the operator's test boost and the automatic demo offers. A balancer offer would take one of the
+phone's 3 offers and start rule 3's 30-minute gap, so a test or demo offer a few seconds later
+would be held back, and a juror's phone could miss the demo. So in demo mode the balancer's boosts
+reach a phone only where no demo offer can go: once the phone is at the demo target (TEST_TO, the
+food court), e.g. after claiming a demo offer. The balancer still moves the simulated crowd and
+shows on /ops. With MP_DEMO_AUTO=off (a real festival) its boosts reach phones as before.
+
 Every tick, plan() offers each active phone boost to the connected phones that may get it and
 tells phones when a boost they hold has ended. Hard rules enforced here (CLAUDE.md):
   1. a phone boost is in the State only while its target zone is below warning: phones then
@@ -141,6 +149,7 @@ class Phones:
         self._test_seq = 0       # never reset, so a test boost id is unique for the whole run
         self._auto_seq = 0       # the same for the demo mode's offers, b_auto_NNN
         self.auto_next = {}      # attendee_id -> real time (s) its next automatic offer is due
+        self.demo_first = False  # demo mode: test and demo offers before the balancer's (see top)
         self._new_evening()
 
     def _new_evening(self):
@@ -149,6 +158,7 @@ class Phones:
         self.fraud = FraudDetector(self.zones, prior_rows=rows, model=model)
         self.fit_at = 0           # real claims the anti-fraud model had seen at its last fit
         self.phone_boosts = {}    # boost_id -> Boost meant for phones (test boost, sim balancer)
+        self.from_balancer = set()  # ids of the phone boosts that came from the sim's balancer
         self.boosts = {}          # boost_id -> copy of the Boost as last seen in a State
         self.active = set()       # phone boost ids active in the last State
         self.offered = Counter()  # boost_id -> phones offered
@@ -191,9 +201,12 @@ class Phones:
         self.pending = pending
 
     # -- boosts for phones ------------------------------------------------------------------
-    def add_phone_boost(self, boost):
-        """Register a Boost (contract #4) to be offered to phones while it is active."""
+    def add_phone_boost(self, boost, balancer=False):
+        """Register a Boost (contract #4) to be offered to phones while it is active.
+        balancer: it comes from the sim's balancer (Hub.tick), not from the demo path."""
         self.phone_boosts[boost["id"]] = dict(boost)
+        if balancer:
+            self.from_balancer.add(boost["id"])
 
     def _test_boost(self, bid, t, length, reason):
         """To the food court from every other zone, so it reaches anyone not there already."""
@@ -279,6 +292,8 @@ class Phones:
             return False
         if boost["id"] in att.offers:
             return False
+        if self.demo_first and boost["id"] in self.from_balancer and att.zone_id != TEST_TO:
+            return False  # demo mode: this phone's offers are kept for the demo path (see top)
         times = sorted(att.offers.values())
         if len(times) >= MAX_OFFERS or (times and t - times[-1] < MIN_GAP_S):  # rule 3
             return False

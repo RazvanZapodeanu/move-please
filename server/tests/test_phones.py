@@ -650,6 +650,47 @@ def test_demo_offer_stays_out_of_the_state_details():
     assert all("for_attendee" not in b for b in ph.state_boosts(900, {}))
 
 
+def demo_phones(*attendees):
+    """Phones as the hub sets them up in demo mode (MP_DEMO_AUTO on)."""
+    ph = phones(*attendees)
+    ph.demo_first = True
+    return ph
+
+
+def test_demo_mode_a_balancer_offer_never_holds_back_the_test_boost():
+    """The balancer has boosts running when a juror opens /p; the operator's test boost a few
+    seconds later still reaches the phone at once, as its first offer."""
+    ph = demo_phones(("a_jury", "18+", True, None))
+    sim = boost("b_sim", expires_t=4000)
+    ph.add_phone_boost(sim, balancer=True)
+    assert offered(ph.plan(state(300, [sim]))) == []                       # kept for the demo path
+    test, _ = ph.create_test_boost(360, {})
+    assert offered(ph.plan(state(360, [sim, test]))) == [("a_jury", test["id"])]
+    # Without demo mode (a real festival) the balancer's offer comes first and the test boost
+    # waits rule 3's 30 minutes: the case this priority is for.
+    real = phones(("a_jury", "18+", True, None))
+    real.add_phone_boost(sim, balancer=True)
+    assert offered(real.plan(state(300, [sim]))) == [("a_jury", "b_sim")]
+    test, _ = real.create_test_boost(360, {})
+    assert offered(real.plan(state(360, [sim, test]))) == []
+
+
+def test_demo_mode_the_first_offer_is_the_demo_offer_and_3_stay_the_limit():
+    ph = demo_phones(("a_jury", "18+", True, None))
+    ph.add_phone_boost(boost("b_sim", expires_t=30000), balancer=True)    # running all along
+    offers = [o for now in (0, 5, 15, 40, 75, 135, 195, 300) for o in auto(ph, now)]
+    assert offers == [("a_jury", "b_auto_001"), ("a_jury", "b_auto_002"), ("a_jury", "b_auto_003")]
+
+
+def test_demo_mode_the_balancer_reaches_a_phone_at_the_food_court():
+    """Where no demo offer can go (the phone is at the demo target, e.g. after claiming one),
+    the balancer's offers do, within the same 3 (rule 3)."""
+    ph = demo_phones(("a_1", "18+", True, "food_court_a"))
+    out = dict(boost("b_fc", targets=0, expires_t=4000), from_zones=["food_court_a"], to_zone="chill_garden")
+    ph.add_phone_boost(out, balancer=True)
+    assert offered(ph.plan(state(0, [out]))) == [("a_1", "b_fc")]
+
+
 def test_demo_mode_end_to_end(monkeypatch):
     import server.phones as phones_module
     monkeypatch.setattr(phones_module, "AUTO_FIRST_S", 0.5)
