@@ -108,3 +108,9 @@ Next: investigate Saturday scenario dynamics and balancer activation so ON reduc
 Done: traced the unchanged peak to two issues: the synthetic arrivals' reset-to-stage behavior did not create a net crowd surge, and `plan_boosts` mistakenly capped the total people targeted to the number of cold zones. Replaced that cap with capacity/20%-bounded allocations; added a deterministic headliner transfer surge, opt-in and age arrays, target IDs with notification history, seeded 45% acceptance, and accepted agents' target-zone/current-zone movement. `py -3 -m pytest -q` passes (7 tests). The requested 60-minute run reports OFF peak 2.7115 vs ON peak 2.2437 people/m² and moved_total 20,040.
 Decided: each boost wave targets at most 20% of the hot zone and splits targets across safe cold zones; seeded acceptance makes realized movement measurable while preserving deterministic paired runs.
 Next: retain the ON/OFF comparison as a regression check when refining the scenario.
+
+## Sambata 16:57 (Dev C, integrator)
+Done: main = dev-d (fast-forward la 1b9b8e2: /api/ack + replay din vision/) + merge origin/dev-ab-sim-web (724322c: sim/, shared/scenarios/saturday.json, tests/test_hard_rules.py, web/ cu /ops, /p, /sponsor si exportul static web/out/) in e88b809; fara conflicte; 195 de teste trec (tests/ + server/tests + vision/tests, cu cele lente), push pe main
+Decided: merge --no-ff pentru sim/web, ca sa se vada in istoric ce a intrat de la Dev A/B
+Didn't work: nimic; grija la CRLF a fost inutila aici: toate blob-urile de pe dev-ab-sim-web sunt LF, iar shared/contracts.md nu era atins pe branch-ul lor
+Next: integrarea pe main: serverul ruleaza sim/ (mock ca fallback), id-uri de zone aliniate la saturday.json, boost-urile balancer-ului pe telefoane, /p din web/out
