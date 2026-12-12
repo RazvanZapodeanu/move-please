@@ -224,16 +224,30 @@ class Evening:
         return state
 
     def _events(self, t: int) -> None:
-        """Scenario events are deterministic demand transfers shared by both runs."""
+        """Scenario events are deterministic demand transfers shared by both runs.
+
+        transfer_surge: agents_per_step agents from every other zone go to target_zone (a set
+            starts, a food rush).
+        wander: agents_per_step agents, picked at random, go to a zone picked in proportion to
+            its capacity_plan (people walking around between acts). Left alone it spreads the
+            crowd to the same load everywhere, so the evening never stands still.
+        """
         for event in self.scenario_data.get("schedule", []):
-            if event.get("type") != "transfer_surge" or not (event["start_s"] <= t < event["end_s"]):
+            if not (event["start_s"] <= t < event["end_s"]):
                 continue
-            destination = self.zone_index[event["target_zone"]]
-            source_pool = np.flatnonzero(self.assignment != destination)
-            n = min(int(event["agents_per_step"]), len(source_pool))
-            arrivals = self.rng.choice(source_pool, size=n, replace=False)
-            self.assignment[arrivals] = destination
-            self.target_zone[arrivals] = destination
+            if event.get("type") == "transfer_surge":
+                destination = self.zone_index[event["target_zone"]]
+                source_pool = np.flatnonzero(self.assignment != destination)
+                n = min(int(event["agents_per_step"]), len(source_pool))
+                arrivals = self.rng.choice(source_pool, size=n, replace=False)
+                self.assignment[arrivals] = destination
+                self.target_zone[arrivals] = destination
+            elif event.get("type") == "wander":
+                n = min(int(event["agents_per_step"]), self.agent_count)
+                walkers = self.rng.choice(self.agent_count, size=n, replace=False)
+                where = self.rng.choice(len(self.zones), size=n, p=self.capacities / self.capacities.sum())
+                self.assignment[walkers] = where
+                self.target_zone[walkers] = where
 
 
 def simulate(minutes: int | None = None, *, scenario: str = "saturday", balancer: bool = True,
@@ -253,10 +267,15 @@ def main(argv: list[str] | None = None) -> int:
     on = simulate(args.minutes, scenario=args.scenario, balancer=True)
     peak_off = max(max(z["density"] for z in s.zones) for s in off)
     peak_on = max(max(z["density"] for z in s.zones) for s in on)
+    dt_min = int(scenario_data.get("dt_s", STEP_S)) / 60
+
+    def minutes_at_3(states):  # time with some zone at 3 people/m2 or more (tier advisory or worse)
+        return sum(max(z["density"] for z in s.zones) >= 3 for s in states) * dt_min
+
     agents = sum(int(value) for value in scenario_data["initial_counts"].values()) // int(scenario_data["people_per_agent"])
     print(f"scenario={args.scenario} seed={on[-1].seed} agents={agents} steps={len(off)}")
-    print(f"balancer=OFF peak_density={peak_off:.4f}")
-    print(f"balancer=ON  peak_density={peak_on:.4f}")
+    print(f"balancer=OFF peak_density={peak_off:.4f} minutes_at_3_or_more={minutes_at_3(off):.1f}")
+    print(f"balancer=ON  peak_density={peak_on:.4f} minutes_at_3_or_more={minutes_at_3(on):.1f}")
     print("final_state=" + json.dumps(on[-1].as_dict(), separators=(",", ":")))
     return 0
 

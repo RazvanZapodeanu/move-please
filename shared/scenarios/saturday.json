@@ -95,13 +95,21 @@
     "sponsor_lounge": 25000
   },
   "schedule": [
-    {
-      "type": "transfer_surge",
-      "start_s": 600,
-      "end_s": 1800,
-      "agents_per_step": 55,
-      "target_zone": "stage_main",
-      "description": "Fictional headliner arrival surge"
-    }
+    {"type": "wander", "start_s": 0, "end_s": 32400, "agents_per_step": 8, "description": "People walking around between acts"},
+    {"type": "transfer_surge", "start_s": 600, "end_s": 1800, "agents_per_step": 55, "target_zone": "stage_main", "description": "Fictional headliner arrival surge"},
+    {"type": "transfer_surge", "start_s": 3000, "end_s": 4200, "agents_per_step": 35, "target_zone": "food_court_a", "description": "Dinner rush"},
+    {"type": "transfer_surge", "start_s": 4800, "end_s": 6000, "agents_per_step": 45, "target_zone": "stage_east", "description": "East stage set"},
+    {"type": "transfer_surge", "start_s": 6600, "end_s": 7800, "agents_per_step": 30, "target_zone": "bar_east", "description": "Bar between sets"},
+    {"type": "transfer_surge", "start_s": 9000, "end_s": 10500, "agents_per_step": 60, "target_zone": "stage_main", "description": "Main stage, second headliner"},
+    {"type": "transfer_surge", "start_s": 11400, "end_s": 12600, "agents_per_step": 40, "target_zone": "chill_garden", "description": "Break in the chill garden"},
+    {"type": "transfer_surge", "start_s": 13500, "end_s": 14700, "agents_per_step": 50, "target_zone": "stage_east", "description": "East stage, late set"},
+    {"type": "transfer_surge", "start_s": 15600, "end_s": 16800, "agents_per_step": 35, "target_zone": "food_court_a", "description": "Late snack"},
+    {"type": "transfer_surge", "start_s": 18000, "end_s": 19800, "agents_per_step": 55, "target_zone": "stage_main", "description": "Main stage, 23:00 act"},
+    {"type": "transfer_surge", "start_s": 20700, "end_s": 21900, "agents_per_step": 30, "target_zone": "bar_east", "description": "Bar around midnight"},
+    {"type": "transfer_surge", "start_s": 22800, "end_s": 24000, "agents_per_step": 45, "target_zone": "stage_east", "description": "East stage, night set"},
+    {"type": "transfer_surge", "start_s": 25200, "end_s": 26400, "agents_per_step": 35, "target_zone": "sponsor_lounge", "description": "Partner lounge party"},
+    {"type": "transfer_surge", "start_s": 27000, "end_s": 28200, "agents_per_step": 50, "target_zone": "stage_main", "description": "Main stage, last act"},
+    {"type": "transfer_surge", "start_s": 29700, "end_s": 31200, "agents_per_step": 40, "target_zone": "chill_garden", "description": "Wind-down in the chill garden"},
+    {"type": "transfer_surge", "start_s": 31500, "end_s": 32400, "agents_per_step": 30, "target_zone": "food_court_a", "description": "Last orders"}
   ]
 }

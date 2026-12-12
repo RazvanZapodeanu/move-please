@@ -15,7 +15,7 @@ Load balancer de multime, in timp real, pentru festivaluri (Hackstage 2026). Can
 
 ## Ce merge acum
 
-- **Simularea, fara si cu balancer.** O seara de festival fictiva (6 zone, 155.000 de oameni, seed 42) ruleaza de doua ori. Pe `/ops`, varful de densitate e **2,71 oameni/m² fara balancer** si **2,25 cu balancer (−17%)**, exact cifrele pe care le da `python -m sim.run`. Metrica e cea mai mare densitate medie de zona (oameni / suprafata zonei) atinsa pana in acel moment. Tot acolo, la finalul serii: **20.485 de vizite (simulate)** si **102.425 lei** cost al recompenselor (5 lei pe vizita). Harta se actualizeaza de 2 ori pe secunda. Fiecare zona arata si prognoza („in 15 min: X%”). Un click pe zona (pe harta sau in lista) deschide detaliile ei: oameni, densitate, incarcarea acum si peste 15 minute, tendinta, rolul pentru balancer, boost-urile care pleaca si care vin, alertele.
+- **Simularea, fara si cu balancer.** O seara de festival fictiva (6 zone, 155.000 de oameni, seed 42) ruleaza de doua ori. Seara are 15 valuri de oameni, de la 18:10 la 03:00: concerte pe cele doua scene, cina, bar, chill garden, lounge-ul sponsorului. Pe langa ele, oamenii se plimba intre zone, deci harta se misca toata seara. Pe `/ops`, varful de densitate e **3,46 oameni/m² fara balancer** si **2,97 cu balancer (−14%)**, exact cifrele pe care le da `python -m sim.run`. Metrica e cea mai mare densitate medie de zona (oameni / suprafata zonei) atinsa pana in acel moment. Fara balancer, o zona sta la 3/m² sau peste (pragul de advisory) **~64 de minute**; cu balancer, **0 minute**. Tot acolo, la finalul serii (03:00): **82.965 de vizite (simulate)** si **414.825 lei** cost al recompenselor (5 lei pe vizita). Harta se actualizeaza de 2 ori pe secunda. Fiecare zona arata si prognoza („in 15 min: X%”). Un click pe zona (pe harta sau in lista) deschide detaliile ei: oameni, densitate, incarcarea acum si peste 15 minute, tendinta, rolul pentru balancer, boost-urile care pleaca si care vin, alertele.
 - **Oferte pe telefon, din QR.** Pagina `/p` cere grupa de varsta si un „Da” explicit, apoi primeste ofertele pe WebSocket (sunet, flash, ecran aprins). Acceptul si confirmarea vizitei trec prin anti-frauda: drumul pe jos (pentru `too_fast` si `impossible_travel`), duplicate, rafale si intrari-iesiri repetate (farming). Peste reguli, un Isolation Forest marcheaza vizitele care nu seamana cu cele cinstite (vezi „AI/ML in produs”). Codul de confirmare se roteste la 30 s.
 - **Reguli de siguranta, verificate de server la fiecare oferta:**
   - nimeni nu e trimis spre sau printr-o zona in warning (circuit breaker), verificat de trei ori: de balancer, care vede tier-ul camerei; cand porneste boost-ul; cand pleaca oferta spre telefon;
@@ -45,7 +45,7 @@ AI-ul ruleaza in produs, nu a fost folosit doar la scrierea codului. Mai jos e d
   - doar trasee fara zone in warning;
   - cel mult 20% din zona, impartit pe cel putin doua zone reci, dupa locul liber din fiecare.
 
-  In simulare, 45% dintre cei care primesc o oferta o accepta (aleator, cu seed). Cu prognoza, balancer-ul porneste la 18:10 in loc de 18:14 (`t` = 650 in loc de 850), dar varful ramane practic acelasi (2,25 fata de 2,24 fara prognoza): limita e locul liber din zonele reci (pana la 50%), nu momentul pornirii.
+  In simulare, 45% dintre cei care primesc o oferta o accepta (aleator, cu seed). Cu prognoza, balancer-ul porneste la 18:10 in loc de 18:14 (`t` = 650 in loc de 860) si muta mai multi oameni (82.965 fata de 75.940). Varful serii iese insa putin mai mare: 2,97 fata de 2,88 fara prognoza. Motivul e masurat: balancer-ul porneste mai devreme si consuma mai repede cele 3 oferte pe seara ale fiecarui om (regula 3). La 23:00, cand vine valul de pe Main Stage care da varful, 77% dintre cei cu opt-in si-au folosit deja ofertele, fata de 62% fara prognoza.
 - **Fara LLM la rulare.** Textele catre public si alertele sunt template-uri fixe.
 
 ## Ce e simulat si ce e real
@@ -58,7 +58,7 @@ AI-ul ruleaza in produs, nu a fost folosit doar la scrierea codului. Mai jos e d
 
 **Limite cunoscute:**
 - **Camera schimba doar tier-ul zonei.** Balancer-ul ocoleste zona, dar densitatea afisata ramane cea simulata.
-- **Seara se misca** doar in primele ~72 s; apoi reia singura de la 18:00 (bucla de demo).
+- **Bucla de demo:** la 03:00, dupa ~9 minute reale, seara reia singura de la 18:00. Tier-urile camerei si alertele raman.
 - **Mod demo** (implicit): fiecare telefon primeste oferte de test automate (prima la ~15 s, apoi la ~60 s), cu aceleasi reguli.
 
 ## Cum il pornesti

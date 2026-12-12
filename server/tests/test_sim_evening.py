@@ -285,9 +285,17 @@ def test_loop_point_is_after_the_last_change():
     assert ev.loop_t == min(1990 + LOOP_HOLD_S, ev.end_t)
 
 
-def test_real_evening_loops_after_the_last_boost_ends(run):
-    assert activity_end(run) == 5230               # zones still from t = 4340, last boost ends 5230
-    assert SimEvening(ZONES, run).loop_t == 5230 + LOOP_HOLD_S
+def test_real_evening_moves_until_3_am_and_loops_at_its_end(run):
+    """saturday.json has events all evening (18:00-03:00): /ops never freezes, and the demo loop
+    comes at the end of the evening (before, the evening stood still from t = 4340, ~72 s real)."""
+    end = run["steps"][-1]["t"]
+    assert end == 32400                                              # 03:00
+    for hour in range(9):                                            # zones change every hour
+        steps = [s for s in run["steps"] if hour * 3600 <= s["t"] < (hour + 1) * 3600]
+        assert len({tuple(z["count"] for z in s["zones"]) for s in steps}) > 300
+        assert any(hour * 3600 <= b["starts_t"] < (hour + 1) * 3600 for b in run["boosts"])
+    assert activity_end(run) >= end
+    assert SimEvening(ZONES, run).loop_t == end
 
 
 def test_hub_starts_the_evening_again_and_phones_keep_rule_3():
@@ -437,9 +445,9 @@ def test_real_evening_without_is_worse_than_with(run):
     ev = SimEvening(ZONES, run, baseline=off)
     ev.t = ev.end_t
     m = ev.state()["metrics"]
-    # what `python -m sim.run` prints for seed 42: OFF 2.7115, ON 2.2504 (balancer on the 15-minute
-    # forecast; 2.2437 when it started on the load now, before sim/forecast.py)
-    assert round(m["peak_density_without"], 4) == 2.7115 and round(m["peak_density"], 4) == 2.2504
+    # what `python -m sim.run` prints for seed 42: OFF 3.4610, ON 2.9742 (balancer on the 15-minute
+    # forecast; 2.8800 on the load now: it starts later and spends fewer of rule 3's 3 offers early)
+    assert round(m["peak_density_without"], 4) == 3.4610 and round(m["peak_density"], 4) == 2.9742
 
 
 def test_hub_sends_peak_without():
