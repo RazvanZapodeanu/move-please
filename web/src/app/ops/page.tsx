@@ -10,17 +10,21 @@ const tierStyle = {
   warning: { color: "#ff9866", label: "Warning", icon: "◆" },
   critical: { color: "#ff657a", label: "Critical", icon: "✦" },
 };
-// Zone color on the map = load now (people / capacity). The bands follow the balancer's own
-// thresholds (sim/run.py): under 50% a zone can take people, over 85% it is a source; over 100% it
-// is past its capacity. The safety tier (density + camera) is a separate label: a zone can be at
-// 108% and still "normal" (density under 3/m2), or at 60% and "warning" (the camera).
+// Zone color on the map = how full the zone is: load now = people / planned capacity. Every zone
+// in saturday.json is planned at 2 people/m2, so 150% is 3 people/m2, the density where the risk
+// tiers start (advisory, vision/tiers.py). The risk level itself (density, z-score, camera) is a
+// separate label: a zone can be at 108% and still "normal", or at 45% and "warning" (the camera).
 const loadBands = [
-  { color: "#79e5b3", label: "< 50%" },
-  { color: "#f4c95d", label: "50–85%" },
-  { color: "#ff9866", label: "85–100%" },
-  { color: "#ff657a", label: "≥ 100%" },
+  { color: "#79e5b3", label: "< 70%" },
+  { color: "#f4c95d", label: "70–100%" },
+  { color: "#ff9866", label: "100–150%" },
+  { color: "#ff657a", label: "≥ 150% (3/m²)" },
 ];
-const loadColor = (load: number) => loadBands[load >= 1 ? 3 : load > 0.85 ? 2 : load >= 0.5 ? 1 : 0].color;
+// By the % shown (rounded), so a zone shown at "70%" is never green.
+const loadColor = (load: number) => {
+  const shown = Math.round(load * 100);
+  return loadBands[shown >= 150 ? 3 : shown >= 100 ? 2 : shown >= 70 ? 1 : 0].color;
+};
 const fmt = (n: number) => new Intl.NumberFormat("en-US").format(n);
 const pct = (load: number) => `${Math.round(load * 100)}%`;
 // 15-minute forecast from the engine (sim/forecast.py: EWMA + trend); absent on old servers
@@ -98,7 +102,7 @@ export default function OpsPage() {
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4"><div><div className="eyebrow">SATURDAY · LIVE CROWD MAP</div><h1 className="mt-2 text-3xl font-semibold tracking-tight md:text-4xl">Good evening, operations.</h1><p className="mt-2 text-sm text-slate-400">Seed {state.seed} · {state.clock} · simulation running at {state.speed}×</p></div><div className="flex items-center gap-2 rounded-full border border-slate-700 px-3 py-2 text-xs"><span className={`h-2 w-2 rounded-full ${connected ? "bg-emerald-400" : "bg-amber-400"}`} />{connected ? "Live · WebSocket" : "Mock state · awaiting WebSocket"}</div></div>
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(350px,.8fr)]">
         <section className="panel overflow-hidden p-4 md:p-6"><div className="flex items-center justify-between"><div><div className="eyebrow">ZONE LOAD · {state.zones.length} ZONES</div><p className="mt-1 text-xs text-slate-400">Tap a zone to see its details</p></div><span className="rounded-full border border-slate-700 px-3 py-1 text-[10px] text-slate-400">MAP VIEW</span></div>
-          <div className="mt-4 overflow-x-auto"><svg viewBox="0 0 500 430" role="img" aria-label="Festival map: zone color by load now, alert tier as a label" className="min-w-[530px] w-full rounded-xl bg-[#0b0e14]">
+          <div className="mt-4 overflow-x-auto"><svg viewBox="0 0 500 430" role="img" aria-label="Festival map: zone color = how full the zone is, label = risk level" className="min-w-[530px] w-full rounded-xl bg-[#0b0e14]">
             <path d="M18 178 H482 M25 307 H470 M265 16 V412" stroke="#252b38" strokeDasharray="5 8" strokeWidth="2" />
             {polygons.map(([id, meta]) => {
               const zone = state.zones.find((item) => item.id === id); if (!zone) return null;
@@ -124,8 +128,8 @@ export default function OpsPage() {
             <text x="24" y="414" fill="#657084" fontSize="9">N ↑ · Festival grounds · illustrative layout</text>
           </svg></div>
           <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-slate-300">
-            <div className="flex flex-wrap items-center gap-3"><span className="text-[10px] uppercase tracking-wider text-slate-500">Zone color · load now</span>{loadBands.map((band) => <span key={band.label} className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: band.color }} />{band.label}</span>)}</div>
-            <div className="flex flex-wrap items-center gap-3"><span className="text-[10px] uppercase tracking-wider text-slate-500">Label · alert tier</span>{Object.entries(tierStyle).map(([tier, item]) => <span key={tier} className="flex items-center gap-1.5"><span style={{ color: item.color }}>{item.icon}</span>{item.label}</span>)}</div>
+            <div className="flex flex-wrap items-center gap-3"><span className="text-[10px] uppercase tracking-wider text-slate-500" title="People in the zone / its planned capacity, now">Color = how full the zone is</span>{loadBands.map((band) => <span key={band.label} className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: band.color }} />{band.label}</span>)}</div>
+            <div className="flex flex-wrap items-center gap-3"><span className="text-[10px] uppercase tracking-wider text-slate-500" title="Alert tier: density, z-score and the cameras">Label = risk level</span>{Object.entries(tierStyle).map(([tier, item]) => <span key={tier} className="flex items-center gap-1.5"><span style={{ color: item.color }}>{item.icon}</span>{item.label}</span>)}</div>
           </div>
         </section>
         <aside className="flex flex-col gap-5">{selectedZone && <ZoneDetails zone={selectedZone} state={state} onClose={() => setSelected(null)} />}<div className="panel p-5"><div className="eyebrow">THE EVENING · BALANCER IMPACT</div><h2 className="mt-1 text-lg font-semibold">Same crowd. Smarter flow.</h2><p className="mt-1 text-xs text-slate-500">Paired scenario · seed {state.seed}</p>
