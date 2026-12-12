@@ -50,3 +50,8 @@ POST /api/join, /api/event, /api/sensor, /api/control, /api/ack/{alert_id}
 - tests for hard rules 1-4 before anything fancy
 - every AI tool and AI-generated part goes in AI_USAGE.md (required at submission)
 - simple, readable code; comment non-obvious choices
+
+## Log
+- Before any answer, read docs/LOG.md.
+- After every finished task, add an entry to docs/LOG.md.
+- Never delete old entries; correct them by adding a new entry.
