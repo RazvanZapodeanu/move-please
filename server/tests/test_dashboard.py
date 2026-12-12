@@ -96,8 +96,9 @@ def test_get_state():
 
 def test_cors_lets_the_local_dashboard_fetch_the_state():
     with TestClient(create_app()) as client:
-        r = client.get("/api/state", headers={"Origin": "http://localhost:3000"})
-        assert r.headers["access-control-allow-origin"] == "http://localhost:3000"
+        for origin in ("http://localhost:3000", "http://127.0.0.1:3000"):
+            r = client.get("/api/state", headers={"Origin": origin})
+            assert r.headers["access-control-allow-origin"] == origin
 
 
 def test_ws_dashboard_sends_a_state_twice_a_second():

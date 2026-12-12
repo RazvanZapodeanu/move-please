@@ -11,8 +11,10 @@ from pathlib import Path
 
 import requests
 
-DEFAULT_URL = "http://localhost:8000/api/sensor"
-DEFAULT_STATE_URL = "http://localhost:8000/api/state"
+# 127.0.0.1, not localhost: on Windows "localhost" tries IPv6 (::1) first, uvicorn listens on
+# IPv4 only, and every request waited ~2 s for the fallback (measured: 2.04 s vs 0.006 s).
+DEFAULT_URL = "http://127.0.0.1:8000/api/sensor"
+DEFAULT_STATE_URL = "http://127.0.0.1:8000/api/state"
 DEFAULT_OUT = Path(__file__).resolve().parent / "out" / "readings.jsonl"
 SOURCES = {"cv", "wristband", "pos", "app", "sim"}
 FIELDS = ("zone_id", "ts", "source", "count", "density", "speed_var", "pressure", "confidence")
