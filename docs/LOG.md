@@ -43,3 +43,8 @@ Done: repetitie de integrare pentru criteriul 6 fara serverul real: vision/tests
 Decided: SensorSink: un 4xx de la server (ex. model pydantic diferit de contract) nu mai opreste trimiterea 10 s; citirea refuzata merge in fisier, motivul pe stderr, urmatoarea pleaca normal. Doar server cazut sau 5xx = pauza de 10 s
 Didn't work: inainte de fix, o singura citire refuzata (422) trimitea si urmatoarele ~5 citiri bune in fisier, ca la un server mort
 Next: Dev D: la integrare, daca apare "[sensor] server refused the reading: 422" in consola senzorului, modelul /api/sensor nu se potriveste cu contractul #3. Dev C: blocat pe saturday.json (zone_id, zone_area_m2 pentru cam_square) si pe /api/sensor pentru criteriul 6 cap-coada
+
+## Sambata 11:50 (Dev C)
+Done: vision/README.md, sectiunea "Pentru predare (criteriul 9)": librarii cu versiuni si licente (din metadatele pachetelor), modele pre-antrenate (DM-Count/CSRNet prin lwcc, ShanghaiTech A/B), clipuri Pexels, unelte AI
+Decided: nu atingem AI_USAGE.md (nu e in vision/); sectiunea e gata de copiat de cine il tine
+Next: Dev C: completeaza in sectiune sursa lui crowd.jpg si ce ai scris/decis tu. Cine tine AI_USAGE.md: copiati sectiunea de acolo

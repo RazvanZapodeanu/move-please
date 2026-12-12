@@ -155,3 +155,28 @@ Regulile vin inaintea unui model pentru ca fiecare flag are un motiv pe care il 
 - **Exemplu din teste:** cineva care face 4 claim-uri intr-o ora, fiecare la 0,6 × timpul de mers, e chiar peste limita regulii `too_fast` (0,5 ×). Modelul il prinde pe 30/30 seed-uri, cu 1,3% alarme false pe claim-uri cinstite.
 - **Doua feature-uri, nu trei.** Cu „minute de la accept”, care e aproape aceeasi informatie ca ritmul, prindea doar 20/30: dimensiunile redundante dilueaza izolarea. Isolation Forest nici nu extrapoleaza: un punct in afara intervalului de antrenare e tratat ca marginea, deci datele „cinstite” trebuie sa fie variate.
 - **Folosire:** `unusual_pattern` e pentru review in /ops, nu pentru a refuza singur o recompensa.
+
+## Pentru predare (criteriul 9): ce foloseste vision/
+
+De copiat in README-ul principal / `AI_USAGE.md` de cine le tine. Versiunile sunt cele din `vision/requirements.txt`, iar licentele sunt luate din metadatele pachetelor instalate.
+
+| Componenta | Versiune | Licenta | La ce o folosim |
+|---|---|---|---|
+| NumPy | 2.5.4 | BSD-3-Clause (+ altele permisive) | tot calculul din tiers, fraud, synthetic |
+| scikit-learn | 1.10.0 | BSD-3-Clause | `IsolationForest` (stratul optional de anti-frauda) |
+| requests | 2.34.2 | Apache-2.0 | POST /api/sensor, GET /api/state |
+| OpenCV (opencv-python) | 5.1.0.95 | Apache-2.0 | citire video, flux optic Farneback, omografie, fereastra de calibrare |
+| PyTorch / torchvision (CPU) | 2.15.0 / 0.29.2 | Apache-2.0 / BSD (+ altele permisive) | ruleaza modelul de numarare |
+| lwcc (github.com/tersekmatija/lwcc) | 0.0.7 | MIT | arhitecturile DM-Count / CSRNet si weights-urile pre-antrenate |
+| pytest | 9.2.0 | MIT | teste |
+
+**Modele si date:**
+- **Modele.** DM-Count (Wang et al., NeurIPS 2020) e modelul principal, CSRNet (Li et al., CVPR 2018) e rezerva. Ambele vin **pre-antrenate** prin lwcc, pe ShanghaiTech Part A, respectiv Part B (Zhang et al., CVPR 2016). Noi nu am antrenat si nu am ajustat niciun model.
+- **Clipuri de test.** Sunt in `..\crowd_vids`, in afara repo-ului: Pexels, ID-uri 12310138, 14968258 si 15544657 (cel din urma e `cam_square`). Nu le punem in git.
+- **Imaginea de test.** `..\crowd.jpg`, folosita doar de un test lent. Sursa: *de completat*.
+- **Date sintetice.** `vision/synthetic.py`, seed 42. Nu exista date personale reale nicaieri in `vision/`.
+
+**Unelte AI:**
+- **Claude Code (Claude Opus 5.5).** A scris codul si testele din `vision/`, la cererea lui Dev C. Deciziile, masuratorile si ce nu a mers sunt in `docs/LOG.md`, iar motivele fiecarei metode sunt in tabelele de mai sus.
+- **Dev C.** *De completat de Dev C: ce a scris, ce a decis si ce a verificat el.*
+- **Nimic din `vision/` nu apeleaza un LLM la rulare.** Textele alertelor sunt template-uri fixe (regula 6).
