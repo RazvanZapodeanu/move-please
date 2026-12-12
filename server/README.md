@@ -17,6 +17,26 @@ Comutatoare (variabile de mediu, citite la pornire; in PowerShell: `$env:MP_STAT
 
 Prima pornire cu simularea dureaza ~20 s (calculul serii, o singura data); urmatoarele, sub o secunda (cache in `server/.cache/`). In consola apare `State from sim (balancer on)` sau, la fallback, `State from mock`.
 
+## Pornire pe laptop: server + /ops live
+
+Doua ferestre PowerShell. Prima, in radacina repo-ului (`move-please`):
+
+```
+..\.venv\Scripts\python.exe -m uvicorn server.main:app --host 127.0.0.1 --port 8000
+```
+
+Asteapta `State from sim (balancer on)` si `Uvicorn running on http://127.0.0.1:8000`. Prima data dureaza ~20 s, pentru ca se calculeaza seara.
+
+A doua, in `move-please\web`:
+
+```
+npm ci
+$env:NEXT_PUBLIC_WS_URL = "ws://127.0.0.1:8000"
+npm run dev
+```
+
+`npm ci` e nevoie doar o data (instaleaza din `package-lock.json`). Variabila trebuie setata in aceeasi fereastra, inainte de `npm run dev`, pentru ca Next.js o pune in pagina la compilare. Deschide `http://localhost:3000/ops`: pastila din dreapta sus trebuie sa arate „Live · WebSocket”, iar ora sa avanseze (un minut simulat pe secunda). Optional, intr-o a treia fereastra, in radacina: `..\.venv\Scripts\python.exe -m vision.run --replay vision\replays\cam_square_spike.jsonl` (camera pe `stage_east`: advisory, apoi warning cu alerta pe `/ops`). Ca sa reiei seara de la 20:00: `Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/control -ContentType "application/json" -Body '{"action":"reset"}'`.
+
 ## Ce merge acum
 
 | Endpoint | Ce face |
