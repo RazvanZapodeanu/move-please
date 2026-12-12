@@ -141,6 +141,24 @@ def test_refused_reading_is_kept_and_does_not_pause_posting(server, tmp_path, mo
     assert "422" in capsys.readouterr().err
 
 
+def test_replayed_cv_spike_reaches_the_server_and_gives_warning_within_30s(server, tmp_path):
+    # the demo path: readings recorded once from the clip, sent again without the model
+    from vision import run
+    replay = Path(run.__file__).resolve().parent / "replays" / "cam_square_spike.jsonl"
+    recorded, meta = run.load_replay(replay)
+
+    summary = run.main(["--replay", str(replay), "--fast", "--quiet",
+                        "--url", server.sensor_url, "--state-url", server.state_url,
+                        "--out", str(tmp_path / "r.jsonl")])
+
+    assert summary["posted"] == len(recorded) and summary["written"] == 0 and server.rejected == []
+    assert [r["ts"] for r in server.readings] == [T0 + 2 * i for i in range(len(recorded))]
+    assert [r["density"] for r in server.readings] == [r["density"] for r in recorded]
+    alert = server.first_alert_at_least(recorded[0]["zone_id"], "warning")
+    assert alert is not None and 0 <= alert["ts"] - (T0 + meta["spike_at"]) <= 30
+    check_alert_contract(alert)
+
+
 # ---------------------------------------------------------------- the real clip (slow)
 
 WEIGHTS = Path("/.lwcc/weights/DM-Count_SHA.pth")

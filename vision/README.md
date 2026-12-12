@@ -182,3 +182,14 @@ De copiat in README-ul principal / `AI_USAGE.md` de cine le tine. Versiunile sun
 - **Claude Code (Claude Opus 5.5).** A scris codul si testele din `vision/`, la cererea lui Dev C. Deciziile, masuratorile si ce nu a mers sunt in `docs/LOG.md`, iar motivele fiecarei metode sunt in tabelele de mai sus.
 - **Dev C.** *De completat de Dev C: ce a scris, ce a decis si ce a verificat el.*
 - **Nimic din `vision/` nu apeleaza un LLM la rulare.** Textele alertelor sunt template-uri fixe (regula 6).
+
+## Demo fara model (replay)
+
+CV-ul a rulat o data pe clip, iar citirile sunt in `vision/replays/`: `cam_square_spike.jsonl` (spike la 20 s, ×2,5 in 105 s, 64 de citiri) si `cam_square_calm.jsonl` (o bucla a clipului de 74 s, 37 de citiri, toate `normal`). Fiecare are un `.meta.json` cu setarile.
+
+```
+..\.venv\Scripts\python.exe -m vision.run --replay vision/replays/cam_square_spike.jsonl        # la server
+..\.venv\Scripts\python.exe -m vision.run --replay vision/replays/cam_square_calm.jsonl --loop
+```
+
+Replay-ul trimite exact citirile inregistrate, la ritmul lor; doar `ts` e nou (State.t de la server). Nu incarca modelul si nu deschide video-ul, deci un laptop incins nu mai incetineste demo-ul. Rampa implicita a spike-ului e acum 105 s: pe `cam_square` apar toate cele 4 niveluri (advisory 30 s / 2,99 pe m², warning 32 s / 3,25, critical 50 s / 3,94); advisory tine o singura citire (2 s), pentru ca regulile relative urca repede. Reinregistrare: `python -m vision.run --dry-run --fast --max-readings 64 --inject-spike-at 20 --record vision/replays/cam_square_spike.jsonl --out <fisier temporar>`.

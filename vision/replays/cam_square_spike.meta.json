@@ -1,0 +1,10 @@
+{
+ "camera": "cam_square",
+ "zone_id": "exit_e1",
+ "video": "15544657_2562_1440_50fps.mp4",
+ "every": 2.0,
+ "count_scale": 1.34,
+ "spike_at": 20.0,
+ "spike_factor": 2.5,
+ "spike_ramp": 105.0
+}

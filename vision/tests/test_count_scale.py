@@ -67,11 +67,19 @@ def test_console_reports_people_in_the_zone(tmp_path, capsys):
                                                 "video": video.name}}), encoding="utf-8")
     sensor = run.CameraSensor(CAM, counter=ConstantCounter())
 
+    # spike x2.5 from the second reading on: the console count must follow it, like the density
     run.main(["--camera", "cam_test", "--cameras", str(cameras), "--dry-run", "--fast",
-              "--max-readings", "2", "--out", str(tmp_path / "r.jsonl")], sensor=sensor)
+              "--max-readings", "2", "--inject-spike-at", "0", "--spike-ramp", "2",
+              "--out", str(tmp_path / "r.jsonl")], sensor=sensor)
+    live_out = capsys.readouterr().out
+    run.main(["--replay", str(tmp_path / "r.jsonl"), "--dry-run", "--fast", "--out", str(tmp_path / "again.jsonl")])
+    replay_out = capsys.readouterr().out
 
-    out = capsys.readouterr().out
-    assert "in zona" in out and "in cadru" not in out
     readings = [json.loads(line) for line in (tmp_path / "r.jsonl").read_text(encoding="utf-8").splitlines()]
     expected = measure(CAM)
     assert readings[0]["count"] == round(expected["count_in_zone"])   # zone_area_m2 null: count from the zone
+    assert readings[1]["count"] == round(expected["count_in_zone"] * 2.5)
+    for out in (live_out, replay_out):
+        assert "in cadru" not in out
+        for r in readings:                                           # the number printed is the one sent
+            assert f": {r['count']} in zona, {r['density']:.2f}/m2" in out
