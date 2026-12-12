@@ -10,7 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 HEAVY = ("torch", "lwcc", "cv2")
 
 
-@pytest.mark.parametrize("module", ["vision", "vision.tiers", "vision.synthetic"])
+@pytest.mark.parametrize("module", ["vision", "vision.tiers", "vision.fraud", "vision.synthetic"])
 def test_light_modules_do_not_import_heavy_libs(module):
     code = (
         "import sys, importlib\n"

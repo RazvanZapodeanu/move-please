@@ -14,3 +14,8 @@ Done: vision/tiers.py (TierEngine: z robust mediana/MAD, CUSUM, praguri 3/4/5 pe
 Decided: tier-ul il calculeaza serverul, importand vision.tiers (doar NumPy, contractele raman neschimbate); CUSUM cu k=1,5 ca umplerile normale sa nu dea warning; regulile relative (z, CUSUM, presiune) doar de la 2 pers/m2; z cere 2 citiri la rand peste prag
 Didn't work: testul CUSUM cu salt de +0,3 pers/m2 - pe ~6% din seed-uri regula z prindea saltul prima; am trecut la +0,25
 Next: Dev D: cum apelati TierEngine e in vision/README.md. Dev C: anti-frauda (vision/fraud.py), apoi SensorReading out + fake_sensor pentru integrarea de la 14:00
+
+## Sambata 11:02 (Dev C)
+Done: vision/fraud.py (FraudDetector: impossible_travel, too_fast, burst, duplicate, farming; timpi de mers cu Dijkstra pe graful de zone) + vision/tests/test_fraud.py; 55 de teste trec
+Decided: anti-frauda pe reguli (motiv lizibil pentru ops si sponsor, merge fara date de antrenare); Isolation Forest ramane optional, dupa CV; codul rotit e camp optional "code" pe claim (contractul nu se schimba)
+Next: Dev D: interfata FraudDetector e in vision/README.md. Dev C: SensorReading out + fake_sensor pentru integrarea de la 14:00

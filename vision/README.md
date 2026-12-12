@@ -43,6 +43,30 @@ De stiut:
 - `alert["needs_ack"]` e `True` pentru warning si critical; confirmarea vine pe `/api/ack/{alert_id}`.
 - Textele (`reason`, `suggested`) sunt doar template-uri (regula 6) si merg doar la ops, niciodata la public (regula 5).
 
+## Pentru server (Dev D): anti-frauda
+
+```python
+FraudDetector(zones)                 # zones = lista de Zone din scenariu (contract #1), pentru timpii de mers
+det.add_boost(boost: dict)           # la fiecare Boost creat (contract #4): to_zone si targets
+det.check(event: dict) -> list[str]  # AttendeeEvent (contract #5); [] = ok
+det.flags(attendee_id) -> Counter    # toate flag-urile unui participant
+```
+
+```python
+from vision.fraud import FraudDetector
+
+det = FraudDetector(scenario["zones"])
+
+@app.post("/api/event")
+async def event(e: dict):
+    flags = det.check(e)                       # apelati pentru TOATE evenimentele, in ordinea ts
+    if e["type"] == "claim" and flags:
+        return {"ok": False, "flags": flags}   # fara vizita verificata, fara recompensa
+    ...
+```
+
+Flag-uri posibile: `impossible_travel`, `too_fast`, `burst`, `duplicate`, `farming`. Un cod rotit (camp optional `code` pe claim) e verificat la `duplicate`; contractul nu il cere, deci daca lipseste se verifica doar perechea (participant, boost).
+
 ## Cum decide (si de ce asa)
 
 | Ce | Alegerea | De ce / alternativa |
@@ -58,3 +82,15 @@ De stiut:
 | Pragurile absolute | 3 / 4 / 5 pers/m², fara warm-up | functioneaza si pe prima citire a unei zone; Stockton: peste 4/m² multimea e instabila |
 
 Verificat pe date sintetice (`vision/synthetic.py`, seed 42, plus 30-100 de seed-uri la dezvoltare): spike-ul da warning in 10-16 s (criteriul 6 cere ≤ 30 s), 0 warning-uri false in 2 ore de zgomot, 0 warning-uri la o umplere lenta 1 → 3,5/m² in 90 min, CUSUM prinde un salt de +0,25/m² in ≤ 44 s.
+
+### Anti-frauda: de ce asa
+
+| Regula | Cand da flag | De ce / alternativa |
+|---|---|---|
+| impossible_travel | doua claim/checkin in zone diferite, mai apropiate in timp decat jumatate din drumul pe jos | factorul 0,5 = nimeni nu traverseaza festivalul de 2 ori mai repede decat mersul normal, mai ales prin multime; timpii vin din graful de zone (Dijkstra pe `neighbors.walk_s`), nu din GPS |
+| too_fast | claim mai devreme de 0,5 × drumul de la locul unde a acceptat pana la zona boost-ului | prinde codul primit de la un prieten aflat deja acolo |
+| burst | peste max(10, 20% din targets) claim-uri pe acelasi boost intr-un minut | un grup care isi da codul pe chat produce un varf pe care o mutare reala, intinsa pe minute, nu il are |
+| duplicate | acelasi participant + boost de doua ori, sau acelasi cod refolosit | cea mai ieftina frauda; in productie codul se roteste la 30 s si tap-ul pe bratara e unic |
+| farming | ≥ 3 cicluri leave → checkin in aceeasi zona in 30 min | cineva care intra si iese doar ca sa prinda boost-uri; 3 intoarceri pe seara sunt normale |
+
+Regulile vin inaintea unui model pentru ca fiecare flag are un motiv pe care il intelege ops si il poate audita sponsorul, si merg de la primul claim, fara date de antrenare. Un Isolation Forest peste (claims pe ora, distanta, timp accept → claim) e urmatorul pas, ca sa prinda tipare pe care nu le-am scris ca regula.
