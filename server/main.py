@@ -4,20 +4,25 @@ Run from the repo root:
     ..\\.venv\\Scripts\\python.exe -m uvicorn server.main:app --port 8000
 
 Until Dev A's sim is ready, the State is a deterministic mock (server/mock_state.py).
+Phones (join, offers, accept/claim, anti-fraud) live in server/phones.py.
 """
 import asyncio
 import contextlib
 import json
 from typing import Literal
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 
 from server.mock_state import TICK_S, MockEvening
+from server.phones import Phones
 from vision.tiers import TIER_LEVEL, TierEngine
 
-SEND_TIMEOUT_S = 0.4  # a dashboard slower than this is dropped, so it cannot hold back the 2 Hz tick
+SEND_TIMEOUT_S = 0.4  # a page slower than this is dropped, so it cannot hold back the 2 Hz tick
+MAX_ATTENDEES = 5000  # the tunnel is public: cap what anyone can make us keep in memory
+ATTENDEE_ID = r"^[A-Za-z0-9_-]{1,64}$"  # anonymous, generated on the phone (contract #5)
+AgeBand = Literal["<16", "16-17", "18+"]
 
 
 class SensorReading(BaseModel):
@@ -34,6 +39,40 @@ class SensorReading(BaseModel):
     confidence: float = Field(ge=0, le=1)
 
 
+class JoinRequest(BaseModel):
+    """POST /api/join: the fields of a contract #5 "join" event, plus opt_in. opt_in is ours:
+    rule 3 sends offers only after an explicit yes on the page, so a missing opt_in is a no."""
+    model_config = ConfigDict(extra="forbid")
+
+    attendee_id: str = Field(pattern=ATTENDEE_ID)
+    age_band: AgeBand
+    opt_in: bool = False
+    zone_id: str | None = None        # from the QR, when it names a zone
+    type: Literal["join"] = "join"    # so a contract #5 join event is accepted as it is
+    ts: float | None = None           # ignored: the server uses its own simulated time
+
+
+class AttendeeEvent(BaseModel):
+    """POST /api/event: contract #5, plus the optional rotating code on a claim."""
+    model_config = ConfigDict(extra="forbid")
+
+    attendee_id: str = Field(pattern=ATTENDEE_ID)
+    type: Literal["accept", "decline", "claim", "checkin", "leave"]
+    boost_id: str | None = Field(None, max_length=64)
+    zone_id: str | None = None
+    ts: float | None = None           # ignored: the server uses its own simulated time
+    age_band: AgeBand | None = None   # ignored: the band given at join counts (rule 4)
+    code: str | None = Field(None, max_length=64)
+
+
+async def send_or_fail(ws, text):
+    try:
+        await asyncio.wait_for(ws.send_text(text), SEND_TIMEOUT_S)
+        return True
+    except Exception:  # closed, broken or too slow: the caller forgets it; the page reconnects
+        return False
+
+
 class Hub:
     """Everything the server keeps in memory. Only the event loop touches it, so no locks
     (vision.tiers is not thread-safe; async handlers all run on the one event loop)."""
@@ -46,10 +85,11 @@ class Hub:
         self.tiers = {}          # zone_id -> tier, shown in State.zones[].tier
         self.alerts = []         # Alert (contract #6), shown in State.alerts
         self.dashboards = set()  # open /ws/dashboard sockets
+        self.phones = Phones(self.evening.zones)
         self.state = self.build_state()
 
     def build_state(self):
-        return self.evening.state(tiers=self.tiers, alerts=self.alerts)
+        return self.phones.overlay(self.evening.state(tiers=self.tiers, alerts=self.alerts))
 
     def on_reading(self, reading):
         """POST /api/sensor, as in vision/README.md: TierEngine -> zone tier + Alert."""
@@ -66,15 +106,26 @@ class Hub:
 
     async def tick(self):
         self.evening.step()
-        self.state = self.build_state()
+        base = self.evening.state(tiers=self.tiers, alerts=self.alerts)
+        to_phones = {}  # attendee_id -> messages, sent in order on that phone's socket
+        for attendee_id, message in self.phones.plan(base):
+            to_phones.setdefault(attendee_id, []).append(message)
+        self.state = self.phones.overlay(base)
         text = json.dumps(self.state)  # serialize once, send the same text to every dashboard
-        await asyncio.gather(*(self._send(ws, text) for ws in list(self.dashboards)))
+        await asyncio.gather(*(self._send_dashboard(ws, text) for ws in list(self.dashboards)),
+                             *(self._send_phone(a, msgs) for a, msgs in to_phones.items()))
 
-    async def _send(self, ws, text):
-        try:
-            await asyncio.wait_for(ws.send_text(text), SEND_TIMEOUT_S)
-        except Exception:  # closed, broken or too slow: forget it; the page has to reconnect
+    async def _send_dashboard(self, ws, text):
+        if not await send_or_fail(ws, text):
             self.dashboards.discard(ws)
+
+    async def _send_phone(self, attendee_id, messages):
+        ws = self.phones.sockets.get(attendee_id)
+        for message in messages:
+            if ws is None or not await send_or_fail(ws, json.dumps(message)):
+                if ws is not None and self.phones.sockets.get(attendee_id) is ws:
+                    del self.phones.sockets[attendee_id]
+                return
 
     async def run(self):
         loop = asyncio.get_running_loop()
@@ -113,6 +164,46 @@ def create_app():
     async def sensor(reading: SensorReading):
         # The new tier and alert reach /ws/dashboard with the next tick (<= 0.5 s).
         return {"tier": hub.on_reading(reading.model_dump())}
+
+    zone_ids = {z["id"] for z in hub.evening.zones}
+
+    def check_zone(zone_id):
+        if zone_id is not None and zone_id not in zone_ids:
+            raise HTTPException(422, f"unknown zone_id {zone_id!r}")
+
+    @app.post("/api/join")
+    async def join(req: JoinRequest):
+        check_zone(req.zone_id)
+        if req.attendee_id not in hub.phones.attendees and len(hub.phones.attendees) >= MAX_ATTENDEES:
+            raise HTTPException(503, "too many attendees")
+        return hub.phones.join(req.model_dump(), hub.evening.t)
+
+    @app.post("/api/event")
+    async def event(ev: AttendeeEvent):
+        check_zone(ev.zone_id)
+        if ev.attendee_id not in hub.phones.attendees:
+            raise HTTPException(404, "unknown attendee_id: POST /api/join first")
+        # Offers, accepts and claims reach /ws/dashboard with the next tick (<= 0.5 s).
+        return hub.phones.event(ev.model_dump(), hub.evening.t)
+
+    @app.websocket("/ws/attendee/{attendee_id}")
+    async def ws_attendee(ws: WebSocket, attendee_id: str):
+        if attendee_id not in hub.phones.attendees:
+            await ws.close(code=4404)  # before accept, so the handshake is refused: join first
+            return
+        await ws.accept()
+        try:
+            await ws.send_text(json.dumps(hub.phones.hello(attendee_id, hub.evening.t)))
+            # As for dashboards: registered after the first send, so only the tick writes on it.
+            # A second page with the same id takes over; the first one gets nothing more.
+            hub.phones.sockets[attendee_id] = ws
+            while True:
+                await ws.receive_text()  # the phone sends events by POST; this waits for the close
+        except WebSocketDisconnect:
+            pass
+        finally:
+            if hub.phones.sockets.get(attendee_id) is ws:
+                del hub.phones.sockets[attendee_id]
 
     @app.websocket("/ws/dashboard")
     async def ws_dashboard(ws: WebSocket):

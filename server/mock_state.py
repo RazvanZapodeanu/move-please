@@ -32,10 +32,10 @@ COST_PER_VISIT_LEI = 3      # contract #7 example
 
 
 def _zone(zone_id, name, zone_type, area_m2, servers=0, service_s=0):
-    """Contract #1 fields the server needs; polygon and neighbors belong to the map and the balancer."""
+    """Contract #1 fields the server needs (polygon belongs to the map); neighbors are added below."""
     return {"id": zone_id, "name": name, "type": zone_type, "area_m2": area_m2,
             "capacity_plan": area_m2 * 2, "capacity_unstable": area_m2 * 4,
-            "servers": servers, "service_s": service_s, "sponsor_id": None}
+            "servers": servers, "service_s": service_s, "sponsor_id": None, "neighbors": []}
 
 
 # Fictional names (rule 7). Ids match vision/: fake_sensor sends stage_main and bar_main_1
@@ -52,6 +52,21 @@ ZONES = [
     _zone("gate_g1", "Poarta G1", "gate", 1500),
     _zone("exit_e1", "Iesirea E1", "exit", 1200),
 ]
+
+# Walking paths (a, b, walk_s, width_m), both ways. vision.fraud needs them for walking times
+# (too_fast, impossible_travel); bar_east_2 is 3 min from bar_main_1 ("cold zone within 5 min").
+PATHS = [
+    ("stage_main", "bar_main_1", 120, 10), ("stage_main", "food_court_a", 180, 12),
+    ("stage_main", "gate_g1", 300, 15), ("stage_main", "exit_e1", 240, 15),
+    ("bar_main_1", "bar_east_2", 180, 6), ("bar_main_1", "toilets_n", 90, 6),
+    ("food_court_a", "bar_east_2", 120, 8), ("food_court_a", "sponsor_lounge", 90, 8),
+    ("sponsor_lounge", "chill", 120, 8), ("stage_2", "chill", 150, 10),
+    ("stage_2", "bar_east_2", 120, 8), ("gate_g1", "chill", 200, 10), ("exit_e1", "gate_g1", 240, 12),
+]
+_by_id = {z["id"]: z for z in ZONES}
+for _a, _b, _walk, _width in PATHS:
+    _by_id[_a]["neighbors"].append({"to": _b, "walk_s": _walk, "width_m": _width})
+    _by_id[_b]["neighbors"].append({"to": _a, "walk_s": _walk, "width_m": _width})
 
 # load(t) = base + amplitude * sin(2 pi t / period + phase), period in simulated minutes.
 CURVES = {

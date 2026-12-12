@@ -1,0 +1,190 @@
+"""Phones: POST /api/join, WS /ws/attendee/{id}, POST /api/event (shared/contracts.md #4, #5).
+
+Every tick, plan() looks at the boosts in the new State: it offers each active boost to the
+connected phones that may get it and tells phones when a boost they hold has ended.
+Hard rules enforced here (CLAUDE.md):
+  1. a boost reaches phones only while its target zone is below warning (the State drops it
+     otherwise): phones then get "boost_end" and accepts are refused
+  2. phone offers + the boost's own targets stay within 20% of the people in its source zones
+  3. at most 3 offers per attendee per evening, 30 simulated minutes apart, opted-in only
+  4. no alcohol for "<16" and "16-17"; "<16" get no targeted offer at all (no personalization)
+  5. the phone sees one neutral template (reward, place, time), never the ops reason or loads
+"""
+from collections import Counter
+from dataclasses import dataclass, field
+
+from server.mock_state import COST_PER_VISIT_LEI, clock
+from vision.fraud import FraudDetector
+
+MAX_OFFERS = 3          # rule 3: per attendee per evening
+MIN_GAP_S = 30 * 60     # rule 3: simulated seconds between two offers
+MAX_SHARE = 0.2         # rule 2: share of a zone's people a boost may target
+MINORS = {"<16", "16-17"}
+
+
+@dataclass
+class Attendee:
+    id: str
+    age_band: str
+    opt_in: bool
+    zone_id: str | None
+    offers: dict = field(default_factory=dict)   # boost_id -> t when offered
+    accepted: set = field(default_factory=set)
+    claimed: set = field(default_factory=set)
+
+
+def public_view(boost, zone_names):
+    """What a phone sees of a Boost. No reason, no loads, no targets (rule 5)."""
+    place = zone_names.get(boost["to_zone"], boost["to_zone"])
+    reward = boost["reward"]
+    return {
+        "id": boost["id"], "type": boost["type"],
+        "to_zone": boost["to_zone"], "to_zone_name": place,
+        "reward": {"label": reward["label"], "value_lei": reward["value_lei"]},
+        "expires_t": boost["expires_t"], "expires_clock": clock(boost["expires_t"]),
+        "text": f"{reward['label']} la {place}. Valabil pana la {clock(boost['expires_t'])}.",
+    }
+
+
+class Phones:
+    """Attendees, their sockets and their offers. Like Hub, only the event loop touches it."""
+
+    def __init__(self, zones):
+        self.zone_names = {z["id"]: z["name"] for z in zones}
+        self.fraud = FraudDetector(zones)
+        self.attendees = {}      # attendee_id -> Attendee, in join order (offers go in that order)
+        self.sockets = {}        # attendee_id -> WebSocket, only while the page is open
+        self.boosts = {}         # boost_id -> copy of the Boost as last seen in a State
+        self.active = set()      # boost ids active in the last State
+        self.offered = Counter()  # boost_id -> phones offered
+        self.accepts = Counter()  # boost_id -> phones that accepted
+        self.claims = Counter()   # boost_id -> verified phone claims
+
+    # -- POST /api/join ---------------------------------------------------------------------
+    def join(self, req, t):
+        att = self.attendees.get(req["attendee_id"])
+        if att is None:
+            att = Attendee(req["attendee_id"], req["age_band"], req["opt_in"], req["zone_id"])
+            self.attendees[att.id] = att
+        else:
+            # Reloading the page joins again. The age band stays the first one, so it can never
+            # be loosened to get alcohol (rule 4); opting out (or back in) is always allowed.
+            att.opt_in = req["opt_in"]
+            att.zone_id = req["zone_id"] or att.zone_id
+        self.fraud.check({"attendee_id": att.id, "type": "join", "zone_id": att.zone_id, "ts": t})
+        return {"ok": True, "attendee_id": att.id, "age_band": att.age_band, "opt_in": att.opt_in,
+                "zone_id": att.zone_id, "t": t, "clock": clock(t)}
+
+    # -- WS /ws/attendee/{id} ---------------------------------------------------------------
+    def hello(self, attendee_id, t):
+        """First message on the socket: the offers still open, so a reloaded page shows them again."""
+        att = self.attendees[attendee_id]
+        offers = [dict(public_view(self.boosts[bid], self.zone_names), accepted=bid in att.accepted)
+                  for bid in att.offers if bid in self.active and bid not in att.claimed]
+        return {"type": "hello", "attendee_id": att.id, "t": t, "clock": clock(t), "offers": offers}
+
+    def eligible(self, att, boost, t):
+        if not att.opt_in or att.age_band == "<16":                 # rules 3 and 4
+            return False
+        if boost["reward"].get("alcohol") and att.age_band in MINORS:  # rule 4
+            return False
+        if boost["id"] in att.offers:
+            return False
+        times = sorted(att.offers.values())
+        if len(times) >= MAX_OFFERS or (times and t - times[-1] < MIN_GAP_S):  # rule 3
+            return False
+        # A phone without a zone (QR on the projector) counts as being in the source zone.
+        return att.zone_id is None or att.zone_id in boost["from_zones"]
+
+    def plan(self, state):
+        """Messages for this tick: [(attendee_id, message)]. Records the offers it makes."""
+        current = {b["id"]: b for b in state["boosts"] if b["status"] == "active"}
+        for bid, b in current.items():
+            if bid not in self.boosts:
+                self.fraud.add_boost(dict(b))
+            self.boosts[bid] = dict(b)
+        messages = []
+        for bid in sorted(self.active - set(current)):  # expired, or target zone in warning
+            for att in self.attendees.values():
+                if bid in att.offers and bid not in att.claimed:
+                    messages.append((att.id, {"type": "boost_end", "boost_id": bid,
+                                              "text": "Oferta s-a incheiat."}))
+        self.active = set(current)
+
+        people = {z["id"]: z["count"] for z in state["zones"]}
+        for b in current.values():
+            room = int(MAX_SHARE * sum(people.get(z, 0) for z in b["from_zones"]))
+            room -= b["targets"] + self.offered[b["id"]]                       # rule 2
+            for att in self.attendees.values():
+                if room <= 0:
+                    break
+                if att.id in self.sockets and self.eligible(att, b, state["t"]):
+                    att.offers[b["id"]] = state["t"]
+                    self.offered[b["id"]] += 1
+                    room -= 1
+                    messages.append((att.id, {"type": "boost", "boost": public_view(b, self.zone_names)}))
+        return messages
+
+    def overlay(self, state):
+        """State for /ops with the phones counted in: targets, claimed and the visit metrics."""
+        boosts = [dict(b, targets=b["targets"] + self.offered[b["id"]],
+                       claimed=b["claimed"] + self.claims[b["id"]]) for b in state["boosts"]]
+        visits = sum(self.claims.values())
+        m = state["metrics"]
+        metrics = dict(m, moved_total=m["moved_total"] + visits,
+                       sponsor_visits=m["sponsor_visits"] + visits,
+                       reward_cost_lei=m["reward_cost_lei"] + visits * COST_PER_VISIT_LEI)
+        return dict(state, boosts=boosts, metrics=metrics)
+
+    # -- POST /api/event --------------------------------------------------------------------
+    def event(self, req, t):
+        """accept / decline / claim / checkin / leave. ts is the server's simulated time: a phone
+        does not know it, and a ts the client chooses would let a cheater fake walking times."""
+        att = self.attendees[req["attendee_id"]]
+        kind, bid = req["type"], req["boost_id"]
+        e = {"attendee_id": att.id, "type": kind, "boost_id": bid, "zone_id": req["zone_id"],
+             "ts": t, "age_band": att.age_band}
+        if req.get("code"):
+            e["code"] = req["code"]
+
+        if kind in ("checkin", "leave"):
+            if not e["zone_id"]:
+                return {"ok": False, "reason": "zone_required"}
+            flags = self.fraud.check(e)  # farming shows up here; nothing is paid for a checkin
+            if kind == "checkin":
+                att.zone_id = e["zone_id"]
+            elif att.zone_id == e["zone_id"]:
+                att.zone_id = None
+            return {"ok": True, "flags": flags}
+
+        if not bid:
+            return {"ok": False, "reason": "boost_required"}
+        if bid not in att.offers:
+            return {"ok": False, "reason": "not_offered"}
+        if kind == "decline":
+            return {"ok": True, "flags": self.fraud.check(e)}
+        if bid not in self.active:
+            return {"ok": False, "reason": "ended"}  # expired, or its zone went to warning (rule 1)
+        boost = self.boosts[bid]
+
+        if kind == "accept":
+            e["zone_id"] = e["zone_id"] or att.zone_id  # where the walk starts, for too_fast
+            flags = self.fraud.check(e)
+            if bid not in att.accepted:
+                att.accepted.add(bid)
+                self.accepts[bid] += 1
+            return {"ok": True, "flags": flags}
+
+        # claim
+        if bid not in att.accepted:
+            return {"ok": False, "reason": "not_accepted"}
+        e["zone_id"] = e["zone_id"] or boost["to_zone"]
+        flags = self.fraud.check(e)
+        if [f for f in flags if f != "unusual_pattern"]:  # rules refuse; the model only marks
+            return {"ok": False, "reason": "not_verified", "flags": flags}
+        if boost["claimed"] + self.claims[bid] >= boost["max_claims"]:
+            return {"ok": False, "reason": "full"}
+        att.claimed.add(bid)
+        att.zone_id = e["zone_id"]
+        self.claims[bid] += 1
+        return {"ok": True, "flags": flags}
